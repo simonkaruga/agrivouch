@@ -51,14 +51,16 @@ router.post('/cycles',
   body('plot_id').isUUID(),
   body('crop').notEmpty(),
   body('destination').notEmpty(),
+  body('destination_country').optional({ values: 'null' }).isISO31661Alpha2(),
   validate,
   auditLog('create', 'crop_cycle'),
   async (req, res) => {
     const { plot_id, crop, variety, destination, planted_at, expected_harvest_at } = req.body;
+    const destination_country = req.body.destination_country?.toUpperCase() ?? null;
     const { rows } = await pool.query(
-      `INSERT INTO crop_cycles (plot_id, crop, variety, destination, planted_at, expected_harvest_at)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [plot_id, crop, variety, destination, planted_at, expected_harvest_at]
+      `INSERT INTO crop_cycles (plot_id, crop, variety, destination, destination_country, planted_at, expected_harvest_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [plot_id, crop, variety, destination, destination_country, planted_at, expected_harvest_at]
     );
     res.status(201).json(rows[0]);
   }

@@ -61,18 +61,20 @@ router.post('/lots',
   body('lot_code').notEmpty(),
   body('crop').notEmpty(),
   body('destination').notEmpty(),
+  body('destination_country').optional({ values: 'null' }).isISO31661Alpha2(),
   validate,
   auditLog('create', 'lot'),
   async (req, res) => {
     const { lot_code, crop, destination, quantity_kg } = req.body;
+    const destination_country = req.body.destination_country?.toUpperCase() ?? null;
     const lot = await withTransaction(async (client) => {
       const { rows } = await client.query(
-        `INSERT INTO lots (org_id, lot_code, crop, destination, quantity_kg)
-         VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-        [req.user.org_id, lot_code, crop, destination, quantity_kg]
+        `INSERT INTO lots (org_id, lot_code, crop, destination, destination_country, quantity_kg)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+        [req.user.org_id, lot_code, crop, destination, destination_country, quantity_kg]
       );
       await appendEvent(client, { orgId: req.user.org_id, type: 'lot.created', entity: 'lot', entityId: rows[0].id,
-        payload: { lot_code, crop, destination, quantity_kg }, actorId: req.user.id });
+        payload: { lot_code, crop, destination, destination_country, quantity_kg }, actorId: req.user.id });
       return rows[0];
     });
     res.status(201).json(lot);
@@ -160,14 +162,16 @@ router.post('/consignments',
   authorize('admin','exporter_manager'),
   body('consignment_code').notEmpty(),
   body('destination').notEmpty(),
+  body('destination_country').optional({ values: 'null' }).isISO31661Alpha2(),
   validate,
   auditLog('create', 'consignment'),
   async (req, res) => {
     const { consignment_code, destination, flight_ref, departure_at } = req.body;
+    const destination_country = req.body.destination_country?.toUpperCase() ?? null;
     const { rows } = await pool.query(
-      `INSERT INTO consignments (org_id, consignment_code, destination, flight_ref, departure_at)
-       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [req.user.org_id, consignment_code, destination, flight_ref, departure_at]
+      `INSERT INTO consignments (org_id, consignment_code, destination, destination_country, flight_ref, departure_at)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [req.user.org_id, consignment_code, destination, destination_country, flight_ref, departure_at]
     );
     res.status(201).json(rows[0]);
   }

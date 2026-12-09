@@ -1,3 +1,4 @@
+import { toV2 } from '../compliance/rulesV2.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { appendEvent } from '../ledger/ledger.js';
@@ -48,7 +49,7 @@ export async function seedRulePacks(client) {
       INSERT INTO rule_packs (crop, destination, version, effective_from, rules)
       VALUES ('french_beans', 'EU', '2025.1', '2025-01-01', $1)
       ON CONFLICT DO NOTHING
-    `, [JSON.stringify({ ...rules, verification_status: 'unverified' })]);
+    `, [JSON.stringify(toV2(rules, '2025-01-01'))]);
 
     // Snow peas → EU rule pack
     const snowRules = {
@@ -70,7 +71,7 @@ export async function seedRulePacks(client) {
       INSERT INTO rule_packs (crop, destination, version, effective_from, rules)
       VALUES ('snow_peas', 'EU', '2025.1', '2025-01-01', $1)
       ON CONFLICT DO NOTHING
-    `, [JSON.stringify({ ...snowRules, verification_status: 'unverified' })]);
+    `, [JSON.stringify(toV2(snowRules, '2025-01-01'))]);
 
     // Avocado → EU rule pack
     const avocadoRules = {
@@ -96,7 +97,7 @@ export async function seedRulePacks(client) {
       INSERT INTO rule_packs (crop, destination, version, effective_from, rules)
       VALUES ('avocado', 'EU', '2025.1', '2025-01-01', $1)
       ON CONFLICT DO NOTHING
-    `, [JSON.stringify({ ...avocadoRules, verification_status: 'unverified' })]);
+    `, [JSON.stringify(toV2(avocadoRules, '2025-01-01'))]);
 
     // Coffee → EU rule pack (EUDR applicable)
     const coffeeRules = {
@@ -119,7 +120,7 @@ export async function seedRulePacks(client) {
       INSERT INTO rule_packs (crop, destination, version, effective_from, rules)
       VALUES ('coffee', 'EU', '2025.1', '2025-01-01', $1)
       ON CONFLICT DO NOTHING
-    `, [JSON.stringify({ ...coffeeRules, verification_status: 'unverified' })]);
+    `, [JSON.stringify(toV2(coffeeRules, '2025-01-01'))]);
 
 }
 
