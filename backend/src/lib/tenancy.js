@@ -30,6 +30,7 @@ const OWNER_SQL = {
   sample: `SELECT org_id FROM lab_samples WHERE id=$1`,
   document: `SELECT org_id FROM export_documents WHERE id=$1`,
   incident: `SELECT org_id FROM incidents WHERE id=$1`,
+  nhtsSubmission: `SELECT org_id FROM nhts_submissions WHERE id=$1`,
   worker: `SELECT org_id FROM workers WHERE id=$1`,
   contract: `SELECT org_id FROM contracts WHERE id=$1`,
   payment: `SELECT org_id FROM payments WHERE id=$1`,

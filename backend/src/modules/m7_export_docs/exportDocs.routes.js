@@ -1,7 +1,14 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { query } from 'express-validator';
+import { createHash } from 'node:crypto';
 import { owns } from '../../lib/tenancy.js';
+import { can } from '../../auth/permissions.js';
+import { appendEvent, withTransaction } from '../../ledger/ledger.js';
+import { farmDay } from '../../compliance/evaluateSpray.js';
+import { buildNhtsExport, nhtsCsvFiles, recordCounts } from '../../documents/nhtsExport.js';
+import { zip } from '../../documents/zip.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -127,5 +134,70 @@ router.get('/readiness/:consignmentId', owns('consignment', 'consignmentId'), as
     documents: docs
   });
 });
+
+// ─── NHTS (AFA national traceability) export ─────────────────────────────────
+// GET /api/export-docs/nhts?from=&to=&format=json|zip — every generation is recorded as 'generated'
+router.get('/nhts',
+  can('compliance.manage'),
+  query('from').optional().isISO8601({ strict: true }),
+  query('to').optional().isISO8601({ strict: true }),
+  query('format').optional().isIn(['json', 'zip']),
+  validate,
+  async (req, res) => {
+    const to = req.query.to?.slice(0, 10) ?? farmDay(new Date());
+    const from = req.query.from?.slice(0, 10) ?? `${to.slice(0, 8)}01`;
+    if (from > to) return res.status(422).json({ error: '"from" must be on or before "to"' });
+    const format = req.query.format ?? 'json';
+    const exp = await buildNhtsExport({ orgId: req.user.org_id, from, to });
+    const file = format === 'zip' ? zip(nhtsCsvFiles(exp)) : Buffer.from(JSON.stringify(exp));
+    const sha256 = createHash('sha256').update(file).digest('hex');
+    const counts = recordCounts(exp);
+    const submission = await withTransaction(async (client) => {
+      const { rows: [s] } = await client.query(
+        `INSERT INTO nhts_submissions (org_id, period_from, period_to, file_format, file_sha256, record_counts, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+        [req.user.org_id, from, to, format, sha256, JSON.stringify(counts), req.user.id]);
+      await appendEvent(client, { orgId: req.user.org_id, type: 'nhts.export_generated', entity: 'nhts_submission', entityId: s.id,
+        actorId: req.user.id, payload: { sha256, format, from, to, record_counts: counts } });
+      return s;
+    });
+    if (format === 'zip') {
+      res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="nhts-${from}-${to}.zip"`,
+        'X-Document-SHA256': sha256, 'X-Submission-Id': submission.id,
+        'Access-Control-Expose-Headers': 'X-Document-SHA256, X-Submission-Id, Content-Disposition' });
+      return res.send(file);
+    }
+    res.json({ export: exp, submission });
+  }
+);
+
+// GET /api/export-docs/nhts/submissions
+router.get('/nhts/submissions', async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT s.*, u.name AS created_by_name FROM nhts_submissions s LEFT JOIN users u ON u.id = s.created_by
+     WHERE s.org_id=$1 ORDER BY s.created_at DESC LIMIT 200`, [req.user.org_id]);
+  res.json(rows);
+});
+
+// PATCH /api/export-docs/nhts/submissions/:id — a person records what happened at AFA
+router.patch('/nhts/submissions/:id', owns('nhtsSubmission', 'id'),
+  can('compliance.manage'),
+  body('status').isIn(['submitted', 'acknowledged', 'rejected']),
+  body('reference').optional({ values: 'null' }).isString().isLength({ max: 200 }),
+  body('notes').optional({ values: 'null' }).isString().isLength({ max: 2000 }),
+  validate,
+  async (req, res) => {
+    const row = await withTransaction(async (client) => {
+      const { rows: [old] } = await client.query('SELECT status FROM nhts_submissions WHERE id=$1 FOR UPDATE', [req.params.id]);
+      const { rows: [s] } = await client.query(
+        `UPDATE nhts_submissions SET status=$1, reference=COALESCE($2, reference), notes=COALESCE($3, notes), updated_at=NOW()
+         WHERE id=$4 RETURNING *`, [req.body.status, req.body.reference ?? null, req.body.notes ?? null, req.params.id]);
+      await appendEvent(client, { orgId: req.user.org_id, type: 'nhts.status_changed', entity: 'nhts_submission', entityId: s.id,
+        actorId: req.user.id, payload: { from: old.status, to: s.status, reference: s.reference } });
+      return s;
+    });
+    res.json(row);
+  }
+);
 
 export default router;

@@ -30,13 +30,13 @@ export async function buildAuditPackData({ orgId, farmId = null, from, to }, db 
      FROM application_records ar JOIN crop_cycles cc ON cc.id = ar.crop_cycle_id JOIN plots p ON p.id = cc.plot_id
      JOIN farms fm ON fm.id = p.farm_id LEFT JOIN input_products ip ON ip.id = ar.input_id
      LEFT JOIN compliance_checks chk ON chk.application_id = ar.id
-     WHERE fm.id = ANY($1::uuid[]) AND ar.applied_at::date BETWEEN $2 AND $3 ORDER BY ar.applied_at`, [farmIds, from, to]);
+     WHERE fm.id = ANY($1::uuid[]) AND (ar.applied_at AT TIME ZONE 'Africa/Nairobi')::date BETWEEN $2 AND $3 ORDER BY ar.applied_at`, [farmIds, from, to]);
 
   const { rows: harvests } = await db.query(
     `SELECT hr.id, hr.harvested_at, hr.quantity_kg, hr.grade, fm.name AS farm_name, cc.crop
      FROM harvest_records hr JOIN crop_cycles cc ON cc.id = hr.crop_cycle_id JOIN plots p ON p.id = cc.plot_id
      JOIN farms fm ON fm.id = p.farm_id
-     WHERE fm.id = ANY($1::uuid[]) AND hr.harvested_at::date BETWEEN $2 AND $3 ORDER BY hr.harvested_at`, [farmIds, from, to]);
+     WHERE fm.id = ANY($1::uuid[]) AND (hr.harvested_at AT TIME ZONE 'Africa/Nairobi')::date BETWEEN $2 AND $3 ORDER BY hr.harvested_at`, [farmIds, from, to]);
 
   const { rows: lots } = await db.query(
     `SELECT l.id, l.lot_code, l.crop, l.destination, l.destination_country, l.status, l.vouch_score,
