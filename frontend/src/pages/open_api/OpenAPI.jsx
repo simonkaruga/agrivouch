@@ -89,7 +89,7 @@ export default function OpenAPI() {
               <div style={{ fontSize: 12, color: 'var(--gray-400)', marginBottom: 4 }}>
                 Base URL: <code>{docs.base_url}</code> · Auth: <code>X-Api-Key</code> header
               </div>
-              {docs.endpoints.map((e, i) => (
+              {(docs.endpoints ?? []).map((e, i) => (
                 <div key={i} style={{ padding: '10px 12px', background: 'var(--gray-50)', borderRadius: 6, fontSize: 13 }}>
                   <span style={{ background: '#1a7a3c', color: '#fff', padding: '2px 6px', borderRadius: 4, fontSize: 11, fontWeight: 700, marginRight: 8 }}>{e.method}</span>
                   <code style={{ fontSize: 12 }}>{e.path}</code>

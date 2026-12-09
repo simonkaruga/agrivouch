@@ -23,6 +23,11 @@ import Analytics from './pages/analytics/Analytics'
 import AIAssistant from './pages/ai/AIAssistant'
 import ShockRadar from './pages/shock_radar/ShockRadar'
 import Admin from './pages/admin/Admin'
+import Weather from './pages/weather/Weather'
+import ESG from './pages/esg/ESG'
+import Agrovet from './pages/agrovet/Agrovet'
+import Production from './pages/production/Production'
+import OpenAPI from './pages/open_api/OpenAPI'
 
 function Layout() {
   const { user } = useAuth()
@@ -73,6 +78,11 @@ export default function App() {
             <Route path="/ai" element={<AIAssistant />} />
             <Route path="/shock-radar" element={<ShockRadar />} />
             <Route path="/admin" element={<Admin />} />
+            <Route path="/weather" element={<Weather />} />
+            <Route path="/esg" element={<ESG />} />
+            <Route path="/agrovet" element={<Agrovet />} />
+            <Route path="/production" element={<Production />} />
+            <Route path="/open-api" element={<OpenAPI />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

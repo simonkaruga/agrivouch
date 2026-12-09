@@ -19,7 +19,7 @@ export default function Admin() {
     api.get('/admin/users'),
     api.get('/admin/audit-log'),
     api.get('/anti-fraud/anomalies'),
-  ]).then(([u, a, an]) => { setUsers(u.data); setAuditLog(a.data); setAnomalies(an.data.anomalies) })
+  ]).then(([u, a, an]) => { setUsers(u.data); setAuditLog(a.data); setAnomalies(an.data?.anomalies ?? []) })
   .finally(() => setLoading(false))
 
   useEffect(() => { load() }, [])

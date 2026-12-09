@@ -22,6 +22,11 @@ const links = [
   { to: '/food-safety',   label: 'Food Safety',   icon: '💧' },
   { to: '/workers',       label: 'Workers',       icon: '👷' },
   { to: '/training',      label: 'Training',      icon: '📚' },
+  { to: '/weather',       label: 'Weather',       icon: '🌦️' },
+  { to: '/agrovet',       label: 'Agrovet',       icon: '🧴' },
+  { to: '/production',    label: 'Production Plan', icon: '📅' },
+  { to: '/esg',           label: 'ESG',           icon: '🌍' },
+  { to: '/open-api',      label: 'Open API',      icon: '🔌', roles: ['admin', 'exporter_manager'] },
   { to: '/admin',         label: 'Admin',         icon: '⚙️', roles: ['admin'] },
 ]
 
