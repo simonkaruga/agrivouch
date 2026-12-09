@@ -33,6 +33,7 @@ import agrovetRoutes from './modules/m23_agrovet/agrovet.routes.js';
 import productionRoutes from './modules/m24_production/production.routes.js';
 import openApiRoutes from './modules/m25_open_api/openApi.routes.js';
 import antiFraudRoutes from './modules/m21_antiFraud/antiFraud.routes.js';
+import ledgerRoutes from './modules/m21_antiFraud/ledger.routes.js';
 import packhouseRoutes from './modules/m6_traceability/packhouse.routes.js';
 
 
@@ -91,6 +92,7 @@ export function createApp() {
   app.use('/api/open', openApiRoutes);
   app.use('/api/anti-fraud', antiFraudRoutes);
   app.use('/api/packhouse', packhouseRoutes);
+  app.use('/api/ledger', ledgerRoutes);
 
   app.use((req, res) => res.status(404).json({ error: `Route ${req.method} ${req.path} not found` }));
   app.use(errorHandler);

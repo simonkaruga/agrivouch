@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { appendEvent } from '../ledger/ledger.js';
 
 // Global reference data: rule packs. Every seeded pack is marked unverified until a
 // compliance specialist confirms it against official sources.
@@ -234,6 +235,18 @@ export async function seedOrg(client, { name, adminEmail, password, type = 'expo
   ids.spotCheck = await q(`INSERT INTO spot_checks (org_id, farm_id, farmer_id, checked_by) VALUES ($1,$2,$3,$4) RETURNING id`, [orgId, ids.farm, ids.farmer, adminId]);
   ids.pestId = await q(`INSERT INTO pest_identifications (farm_id, farmer_id, photo_url) VALUES ($1,$2,'/uploads/fixture.jpg') RETURNING id`, [ids.farm, ids.farmer]);
   ids.conversation = await q(`INSERT INTO ai_conversations (user_id, farmer_id, channel) VALUES ($1,$2,'app') RETURNING id`, [adminId, ids.farmer]);
+
+  const conn = typeof client.release === 'function' ? client : await client.connect();
+  try {
+    await conn.query('BEGIN');
+    await appendEvent(conn, { orgId, type: 'org.created', entity: 'organisation', entityId: orgId, payload: { name, type }, actorId: adminId });
+    await conn.query('COMMIT');
+  } catch (err) {
+    await conn.query('ROLLBACK');
+    throw err;
+  } finally {
+    if (conn !== client) conn.release();
+  }
 
   const adminToken = jwt.sign({ id: adminId, org_id: orgId, role: 'admin' }, process.env.JWT_SECRET || 'test-secret', { expiresIn: '1h' });
   return { orgId, adminId, adminToken, ids };

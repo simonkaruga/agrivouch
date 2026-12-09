@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { body } from 'express-validator';
 import { v4 as uuidv4 } from 'uuid';
 import pool from '../../db/pool.js';
+import { appendEvent, withTransaction } from '../../ledger/ledger.js';
 import { can } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
@@ -45,25 +46,29 @@ router.post('/intake',
         : 'partially_accepted')
       : 'pending';
 
-    const { rows } = await pool.query(
-      `INSERT INTO packhouse_intake
-         (lot_id, org_id, received_by, received_at, gross_weight_kg, accepted_kg,
-          rejected_kg, rejection_reason, dry_matter_pct, defect_pct, grade, qc_status, notes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-      [lot_id, req.user.org_id, req.user.id,
-       received_at ?? new Date().toISOString(),
-       gross_weight_kg, accepted_kg, rejected_kg, rejection_reason,
-       dry_matter_pct, defect_pct, grade, qc_status, notes]
-    );
+    const intake = await withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO packhouse_intake
+           (lot_id, org_id, received_by, received_at, gross_weight_kg, accepted_kg,
+            rejected_kg, rejection_reason, dry_matter_pct, defect_pct, grade, qc_status, notes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+        [lot_id, req.user.org_id, req.user.id,
+         received_at ?? new Date().toISOString(),
+         gross_weight_kg, accepted_kg, rejected_kg, rejection_reason,
+         dry_matter_pct, defect_pct, grade, qc_status, notes]
+      );
+      if (qc_status === 'accepted' || qc_status === 'partially_accepted') {
+        await client.query(`UPDATE lots SET status='packed' WHERE id=$1`, [lot_id]);
+      } else if (qc_status === 'rejected') {
+        await client.query(`UPDATE lots SET status='rejected' WHERE id=$1`, [lot_id]);
+      }
+      await appendEvent(client, { orgId: req.user.org_id, type: 'intake.recorded', entity: 'intake', entityId: rows[0].id,
+        payload: { lot_id, gross_weight_kg, accepted_kg, rejected_kg, rejection_reason, dry_matter_pct, defect_pct, grade, qc_status },
+        actorId: req.user.id });
+      return rows[0];
+    });
 
-    // Update lot status
-    if (qc_status === 'accepted' || qc_status === 'partially_accepted') {
-      await pool.query(`UPDATE lots SET status='packed' WHERE id=$1`, [lot_id]);
-    } else if (qc_status === 'rejected') {
-      await pool.query(`UPDATE lots SET status='rejected' WHERE id=$1`, [lot_id]);
-    }
-
-    res.status(201).json({ ...rows[0], warnings });
+    res.status(201).json({ ...intake, warnings });
   }
 );
 

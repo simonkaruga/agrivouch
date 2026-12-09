@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { appendEvent, withTransaction } from '../../ledger/ledger.js';
 import { can } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
@@ -58,12 +59,17 @@ router.post('/',
   auditLog('create', 'farmer'),
   async (req, res) => {
     const { name, phone, national_id, language = 'sw', location_name } = req.body;
-    const { rows } = await pool.query(
-      `INSERT INTO farmers (org_id, name, phone, national_id_enc, language, location_name)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [req.user.org_id, name, phone, national_id ? encrypt(national_id) : null, language, location_name]
-    );
-    res.status(201).json(present(rows[0], { full: true }));
+    const farmer = await withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO farmers (org_id, name, phone, national_id_enc, language, location_name)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+        [req.user.org_id, name, phone, national_id ? encrypt(national_id) : null, language, location_name]
+      );
+      await appendEvent(client, { orgId: req.user.org_id, type: 'farmer.registered', entity: 'farmer', entityId: rows[0].id,
+        payload: { name, language, location_name, has_phone: !!phone, has_national_id: !!national_id }, actorId: req.user.id, lat: req.body.geo_lat ?? req.body.lat, lng: req.body.geo_lng ?? req.body.lng, deviceId: req.get('x-device-id'), capturedAt: req.body.captured_at });
+      return rows[0];
+    });
+    res.status(201).json(present(farmer, { full: true }));
   }
 );
 
@@ -97,12 +103,17 @@ router.post('/:id/consent', owns('farmer', 'id'),
   auditLog('grant_consent', 'consent'),
   async (req, res) => {
     const { scope, granted_to } = req.body;
-    const { rows } = await pool.query(
-      `INSERT INTO consents (farmer_id, granted_to, scope)
-       VALUES ($1,$2,$3) RETURNING *`,
-      [req.params.id, granted_to ?? req.user.org_id, scope]
-    );
-    res.status(201).json(rows[0]);
+    const consent = await withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO consents (farmer_id, granted_to, scope)
+         VALUES ($1,$2,$3) RETURNING *`,
+        [req.params.id, granted_to ?? req.user.org_id, scope]
+      );
+      await appendEvent(client, { orgId: req.user.org_id, type: 'consent.granted', entity: 'farmer', entityId: req.params.id,
+        payload: { consent_id: rows[0].id, scope, granted_to: rows[0].granted_to }, actorId: req.user.id, lat: req.body.geo_lat ?? req.body.lat, lng: req.body.geo_lng ?? req.body.lng, deviceId: req.get('x-device-id'), capturedAt: req.body.captured_at });
+      return rows[0];
+    });
+    res.status(201).json(consent);
   }
 );
 
@@ -110,11 +121,19 @@ router.post('/:id/consent', owns('farmer', 'id'),
 router.delete('/:id/consent/:consentId', owns('farmer', 'id'), owns('consent', 'consentId'),
   auditLog('revoke_consent', 'consent'),
   async (req, res) => {
-    await pool.query(
-      `UPDATE consents SET is_active=false, revoked_at=NOW()
-       WHERE id=$1 AND farmer_id=$2`,
-      [req.params.consentId, req.params.id]
-    );
+    const revoked = await withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `UPDATE consents SET is_active=false, revoked_at=NOW()
+         WHERE id=$1 AND farmer_id=$2 AND is_active=true RETURNING id, scope`,
+        [req.params.consentId, req.params.id]
+      );
+      if (rows[0]) {
+        await appendEvent(client, { orgId: req.user.org_id, type: 'consent.revoked', entity: 'farmer', entityId: req.params.id,
+          payload: { consent_id: rows[0].id, scope: rows[0].scope }, actorId: req.user.id });
+      }
+      return rows[0];
+    });
+    if (!revoked) return res.status(404).json({ error: 'Not found' });
     res.json({ message: 'Consent revoked' });
   }
 );

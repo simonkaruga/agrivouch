@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { appendEvent, withTransaction } from '../../ledger/ledger.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
@@ -64,12 +65,17 @@ router.post('/lots',
   auditLog('create', 'lot'),
   async (req, res) => {
     const { lot_code, crop, destination, quantity_kg } = req.body;
-    const { rows } = await pool.query(
-      `INSERT INTO lots (org_id, lot_code, crop, destination, quantity_kg)
-       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
-      [req.user.org_id, lot_code, crop, destination, quantity_kg]
-    );
-    res.status(201).json(rows[0]);
+    const lot = await withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO lots (org_id, lot_code, crop, destination, quantity_kg)
+         VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+        [req.user.org_id, lot_code, crop, destination, quantity_kg]
+      );
+      await appendEvent(client, { orgId: req.user.org_id, type: 'lot.created', entity: 'lot', entityId: rows[0].id,
+        payload: { lot_code, crop, destination, quantity_kg }, actorId: req.user.id });
+      return rows[0];
+    });
+    res.status(201).json(lot);
   }
 );
 
@@ -80,12 +86,20 @@ router.post('/lots/:id/harvests', owns('lot', 'id'),
   validate,
   async (req, res) => {
     const { harvest_ids } = req.body;
-    for (const hid of harvest_ids) {
-      await pool.query(
-        `INSERT INTO lot_harvests (lot_id, harvest_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-        [req.params.id, hid]
-      );
-    }
+    await withTransaction(async (client) => {
+      const linked = [];
+      for (const hid of harvest_ids) {
+        const r = await client.query(
+          `INSERT INTO lot_harvests (lot_id, harvest_id) VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING harvest_id`,
+          [req.params.id, hid]
+        );
+        if (r.rows[0]) linked.push(hid);
+      }
+      if (linked.length) {
+        await appendEvent(client, { orgId: req.user.org_id, type: 'lot.harvest_linked', entity: 'lot', entityId: req.params.id,
+          payload: { harvest_ids: linked }, actorId: req.user.id });
+      }
+    });
     const score = await calculateLotVouchScore(req.params.id);
     res.json({ message: 'Harvests linked', vouch_score: score });
   }

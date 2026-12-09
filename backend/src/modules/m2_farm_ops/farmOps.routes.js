@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { appendEvent, withTransaction } from '../../ledger/ledger.js';
 import { can } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
@@ -117,15 +118,19 @@ router.post('/applications',
     const { crop_cycle_id, input_id, applied_at, rate_per_ha, unit, reason,
             geo_lat, geo_lng, photo_url } = req.body;
 
-    const { rows } = await pool.query(
-      `INSERT INTO application_records
-         (crop_cycle_id, input_id, applied_by, applied_at, rate_per_ha, unit, reason,
-          geo_lat, geo_lng, photo_url, synced_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW()) RETURNING *`,
-      [crop_cycle_id, input_id, req.user.id, applied_at, rate_per_ha, unit, reason,
-       geo_lat, geo_lng, photo_url]
-    );
-    const record = rows[0];
+    const record = await withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO application_records
+           (crop_cycle_id, input_id, applied_by, applied_at, rate_per_ha, unit, reason,
+            geo_lat, geo_lng, photo_url, synced_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW()) RETURNING *`,
+        [crop_cycle_id, input_id, req.user.id, applied_at, rate_per_ha, unit, reason,
+         geo_lat, geo_lng, photo_url]
+      );
+      await appendEvent(client, { orgId: req.user.org_id, type: 'spray.recorded', entity: 'application', entityId: rows[0].id,
+        payload: { crop_cycle_id, input_id, applied_at, rate_per_ha, unit, reason, photo_url }, actorId: req.user.id, lat: req.body.geo_lat ?? req.body.lat, lng: req.body.geo_lng ?? req.body.lng, deviceId: req.get('x-device-id'), capturedAt: req.body.captured_at });
+      return rows[0];
+    });
 
     // Auto-run compliance check
     const check = await runComplianceCheck(record.id);
@@ -159,14 +164,19 @@ router.post('/harvests',
   auditLog('create', 'harvest_record'),
   async (req, res) => {
     const { crop_cycle_id, harvested_at, quantity_kg, grade, geo_lat, geo_lng, photo_url } = req.body;
-    const { rows } = await pool.query(
-      `INSERT INTO harvest_records
-         (crop_cycle_id, harvested_by, harvested_at, quantity_kg, grade,
-          geo_lat, geo_lng, photo_url, synced_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW()) RETURNING *`,
-      [crop_cycle_id, req.user.id, harvested_at, quantity_kg, grade, geo_lat, geo_lng, photo_url]
-    );
-    res.status(201).json(rows[0]);
+    const harvest = await withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO harvest_records
+           (crop_cycle_id, harvested_by, harvested_at, quantity_kg, grade,
+            geo_lat, geo_lng, photo_url, synced_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW()) RETURNING *`,
+        [crop_cycle_id, req.user.id, harvested_at, quantity_kg, grade, geo_lat, geo_lng, photo_url]
+      );
+      await appendEvent(client, { orgId: req.user.org_id, type: 'harvest.recorded', entity: 'harvest', entityId: rows[0].id,
+        payload: { crop_cycle_id, harvested_at, quantity_kg, grade, photo_url }, actorId: req.user.id, lat: req.body.geo_lat ?? req.body.lat, lng: req.body.geo_lng ?? req.body.lng, deviceId: req.get('x-device-id'), capturedAt: req.body.captured_at });
+      return rows[0];
+    });
+    res.status(201).json(harvest);
   }
 );
 
