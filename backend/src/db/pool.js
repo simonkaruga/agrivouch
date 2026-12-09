@@ -4,9 +4,14 @@ dotenv.config();
 
 const { Pool } = pg;
 
+const isTest = process.env.NODE_ENV === 'test';
+const connectionString = isTest
+  ? (process.env.TEST_DATABASE_URL || 'postgresql:///agrivouch_test?host=/var/run/postgresql')
+  : process.env.DATABASE_URL;
+
 const pool = new Pool(
-  process.env.DATABASE_URL
-    ? { connectionString: process.env.DATABASE_URL }
+  connectionString
+    ? { connectionString }
     : { database: 'agrivouch', host: '/var/run/postgresql' }
 );
 

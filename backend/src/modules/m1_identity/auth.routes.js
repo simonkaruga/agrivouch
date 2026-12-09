@@ -41,7 +41,7 @@ router.post('/register',
     } catch (err) {
       await client.query('ROLLBACK');
       if (err.code === '23505') return res.status(409).json({ error: 'Email already registered' });
-      res.status(500).json({ error: err.message });
+      throw err;
     } finally {
       client.release();
     }

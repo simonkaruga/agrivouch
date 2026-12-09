@@ -6,19 +6,26 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch src/server.js",
-    "start": "node --watch src/server.js",
+    "start": "node src/server.js",
     "db:migrate": "node src/db/migrate.js",
-    "db:seed": "node src/db/seed.js"
+    "db:seed": "node src/db/seed.js",
+    "test": "NODE_ENV=test node --test --test-concurrency=1 'test/**/*.test.js'"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
-    "express": "^4.19.2",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
     "express-validator": "^7.1.0",
+    "helmet": "^9.0.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
     "pg": "^8.12.0",
+    "pino-http": "^11.0.0",
     "uuid": "^10.0.0"
+  },
+  "devDependencies": {
+    "supertest": "^7.3.2"
   }
 }
