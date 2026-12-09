@@ -8,6 +8,12 @@ import { validate } from '../../middleware/validate.js';
 import { runComplianceCheck, evaluateForCycle } from './engine.js';
 import { appendEvent, withTransaction } from '../../ledger/ledger.js';
 import { farmDay } from '../../compliance/evaluateSpray.js';
+import { parseMrlCsv, parsePcpbCsv } from '../../compliance/importers.js';
+import { HttpError } from '../../lib/tenancy.js';
+
+const csvBody = (req) => (typeof req.body === 'string' ? req.body : req.body?.csv);
+const stamp = () => new Date().toISOString().replace(/\D/g, '').slice(0, 14); // yyyymmddHHMMss (UTC)
+const dayBefore = (day) => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 
 const router = Router();
 router.use(authenticate);
@@ -65,6 +71,65 @@ router.post('/guardrail',
     res.json(verdict);
   }
 );
+
+// POST /api/compliance/rule-packs/:id/import — new unverified version with substances replaced
+router.post('/rule-packs/:id/import', can('reference.write'), async (req, res) => {
+  const { substances } = parseMrlCsv(csvBody(req)); // throws ImportError → 422 before anything is written
+  const today = farmDay(new Date());
+  const created = await withTransaction(async (client) => {
+    const { rows: [old] } = await client.query('SELECT * FROM rule_packs WHERE id=$1 FOR UPDATE', [req.params.id]);
+    if (!old) throw new HttpError(404, 'Rule pack not found');
+    const baseVersion = old.version.split('+import.')[0];
+    let version = `${baseVersion}+import.${stamp()}`;
+    const { rows: [{ n }] } = await client.query(
+      `SELECT count(*)::int n FROM rule_packs WHERE crop=$1 AND destination=$2 AND (version=$3 OR version LIKE $3 || '.%')`,
+      [old.crop, old.destination, version]);
+    if (n) version += `.${n + 1}`;
+    const { rows: [pack] } = await client.query(
+      `INSERT INTO rule_packs (crop, destination, version, effective_from, rules, verification_status, source_url)
+       VALUES ($1,$2,$3,$4,$5,'unverified',$6) RETURNING *`,
+      [old.crop, old.destination, version, today,
+       JSON.stringify({ ...old.rules, substances }), old.source_url]
+    );
+    await client.query(`UPDATE rule_packs SET effective_to = GREATEST(effective_from, $1::date) WHERE id=$2`, [dayBefore(today), old.id]);
+    await appendEvent(client, { orgId: req.user.org_id, type: 'rulepack.imported', entity: 'rule_pack', entityId: pack.id, actorId: req.user.id,
+      payload: { replaces: old.id, version: pack.version, substances: substances.length } });
+    return pack;
+  });
+  res.status(201).json(created);
+});
+
+// POST /api/compliance/rule-packs/:id/verify — a compliance specialist signs off the pack
+router.post('/rule-packs/:id/verify', can('reference.write'), async (req, res) => {
+  const pack = await withTransaction(async (client) => {
+    const { rows: [p] } = await client.query(
+      `UPDATE rule_packs SET verification_status='verified', verified_by=$1, verified_at=NOW() WHERE id=$2 RETURNING *`,
+      [req.user.id, req.params.id]);
+    if (!p) throw new HttpError(404, 'Rule pack not found');
+    await appendEvent(client, { orgId: req.user.org_id, type: 'rulepack.verified', entity: 'rule_pack', entityId: p.id, actorId: req.user.id,
+      payload: { version: p.version, crop: p.crop, destination: p.destination } });
+    return p;
+  });
+  res.json(pack);
+});
+
+// POST /api/compliance/pcpb/import — upsert PCPB registrations (all rows or none)
+router.post('/pcpb/import', can('reference.write'), async (req, res) => {
+  const rows = parsePcpbCsv(csvBody(req));
+  await withTransaction(async (client) => {
+    for (const r of rows) {
+      await client.query(
+        `INSERT INTO pcpb_registrations (active_ingredient, crop, registered, reg_no, trade_name, source)
+         VALUES ($1,$2,$3,$4,$5,'PCPB CSV import')
+         ON CONFLICT (active_ingredient, crop, reg_no) DO UPDATE
+           SET registered=EXCLUDED.registered, trade_name=EXCLUDED.trade_name, imported_at=NOW()`,
+        [r.active_ingredient, r.crop, r.registered, r.reg_no, r.trade_name]);
+    }
+    await appendEvent(client, { orgId: req.user.org_id, type: 'pcpb.imported', entity: 'pcpb_register', actorId: req.user.id,
+      payload: { rows: rows.length } });
+  });
+  res.json({ imported: rows.length });
+});
 
 // GET /api/compliance/rule-packs/:id
 router.get('/rule-packs/:id', async (req, res) => {

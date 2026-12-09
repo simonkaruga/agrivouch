@@ -52,6 +52,7 @@ export function createApp() {
   }
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));
+  app.use(express.text({ type: ['text/csv', 'text/plain'], limit: '5mb' }));
 
   app.get('/health', (_, res) => res.json({ status: 'ok', service: 'agrivouch-api', version: '1.0.0' }));
   app.get('/ready', async (_, res) => {
