@@ -14,6 +14,32 @@ agrivouch/
 
 ---
 
+## Running locally
+
+Requirements: Node 20+, PostgreSQL 14+ (PostGIS optional locally).
+
+```bash
+cp backend/.env.example backend/.env   # then fill in secrets (openssl rand -base64 32)
+createdb agrivouch && createdb agrivouch_test
+npm install --prefix backend && npm install --prefix frontend
+npm run db:migrate --prefix backend
+npm run db:seed --prefix backend       # demo logins: admin@agrivouch.com / Admin1234!
+npm run dev                            # API on :4000, web on :3000
+```
+
+## Tests
+
+```bash
+npm test --prefix backend    # API, tenancy, permissions, auth, ledger (uses agrivouch_test)
+npm test --prefix frontend   # every page renders; session refresh
+```
+
+## Deploy
+
+See [docs/deploy.md](docs/deploy.md) for Docker Compose deployment, HTTPS, backups and upgrades.
+
+---
+
 ## Frontend
 
 **What it covers**
