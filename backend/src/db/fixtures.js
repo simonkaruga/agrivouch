@@ -236,6 +236,7 @@ export async function seedOrg(client, { name, adminEmail, password, type = 'expo
   ids.spotCheck = await q(`INSERT INTO spot_checks (org_id, farm_id, farmer_id, checked_by) VALUES ($1,$2,$3,$4) RETURNING id`, [orgId, ids.farm, ids.farmer, adminId]);
   ids.pestId = await q(`INSERT INTO pest_identifications (farm_id, farmer_id, photo_url) VALUES ($1,$2,'/uploads/fixture.jpg') RETURNING id`, [ids.farm, ids.farmer]);
   ids.releaseDecision = await q(`INSERT INTO release_decisions (org_id, lot_id, stage, decision, score) VALUES ($1,$2,'packing','TEST_FIRST',70) RETURNING id`, [orgId, ids.lot]);
+  ids.recallDrill = await q(`INSERT INTO recall_drills (org_id, lot_id, started_at, completed_at, elapsed_ms, farms_found) VALUES ($1,$2,NOW(),NOW(),12,1) RETURNING id`, [orgId, ids.lot]);
   ids.conversation = await q(`INSERT INTO ai_conversations (user_id, farmer_id, channel) VALUES ($1,$2,'app') RETURNING id`, [adminId, ids.farmer]);
 
   const conn = typeof client.release === 'function' ? client : await client.connect();

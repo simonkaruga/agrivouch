@@ -248,6 +248,40 @@ router.patch('/consignments/:id/status', owns('consignment', 'id'),
   }
 );
 
+// POST /api/traceability/lots/:id/mock-recall — timed recall drill: back to farms, forward to consignments
+router.post('/lots/:id/mock-recall', owns('lot', 'id'), can('compliance.manage'), async (req, res) => {
+  const startedAt = new Date();
+  const t0 = process.hrtime.bigint();
+  const { rows: farms } = await pool.query(
+    `SELECT fm.id AS farm_id, fm.name AS farm_name, fm.county, fm.village, f.id AS farmer_id, f.name AS farmer_name,
+       f.phone AS farmer_phone, json_agg(json_build_object('plot', p.name, 'harvested_at', hr.harvested_at, 'quantity_kg', hr.quantity_kg)
+         ORDER BY hr.harvested_at) AS harvests
+     FROM lot_harvests lh
+     JOIN harvest_records hr ON hr.id = lh.harvest_id
+     JOIN crop_cycles cc ON cc.id = hr.crop_cycle_id
+     JOIN plots p ON p.id = cc.plot_id
+     JOIN farms fm ON fm.id = p.farm_id
+     JOIN farmers f ON f.id = fm.farmer_id
+     WHERE lh.lot_id=$1
+     GROUP BY fm.id, f.id ORDER BY fm.name`, [req.params.id]);
+  const { rows: consignments } = await pool.query(
+    `SELECT c.id, c.consignment_code, c.destination, c.destination_country, c.flight_ref, c.departure_at, c.status
+     FROM consignment_lots cl JOIN consignments c ON c.id = cl.consignment_id WHERE cl.lot_id=$1 ORDER BY c.consignment_code`,
+    [req.params.id]);
+  const elapsed_ms = Number((process.hrtime.bigint() - t0) / 1_000_000n);
+  const result = { farms: farms.map(({ farmer_phone, ...f }) => f), consignments };
+  const drill = await withTransaction(async (client) => {
+    const { rows: [d] } = await client.query(
+      `INSERT INTO recall_drills (org_id, lot_id, started_at, completed_at, elapsed_ms, farms_found, result, run_by)
+       VALUES ($1,$2,$3,NOW(),$4,$5,$6,$7) RETURNING id`,
+      [req.user.org_id, req.params.id, startedAt, elapsed_ms, farms.length, JSON.stringify(result), req.user.id]);
+    await appendEvent(client, { orgId: req.user.org_id, type: 'recall.drill_completed', entity: 'lot', entityId: req.params.id,
+      actorId: req.user.id, payload: { drill_id: d.id, elapsed_ms, farms_found: farms.length, consignments: consignments.length } });
+    return d;
+  });
+  res.status(201).json({ drill_id: drill.id, elapsed_ms, farms, consignments });
+});
+
 // GET /api/traceability/recall/:lotCode — mock recall trace
 router.get('/recall/:lotCode', owns('lotCode', 'lotCode'), async (req, res) => {
   const { rows } = await pool.query(

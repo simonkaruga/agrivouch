@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
-import { owns } from '../../lib/tenancy.js';
+import { owns, HttpError } from '../../lib/tenancy.js';
+import { can } from '../../auth/permissions.js';
+import { appendEvent, withTransaction } from '../../ledger/ledger.js';
+import { gatherLot } from '../../compliance/gatherLot.js';
+import { rankSuspects, clearedFarms } from '../../compliance/forensics.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -79,6 +83,36 @@ router.patch('/incidents/:id', owns('incident', 'id'),
 );
 
 // ── Season-over-season learning report ─────────────────────────────────────
+// POST /api/rejection/incidents/:id/trace — rank the sprays most likely behind a residue finding
+router.post('/incidents/:id/trace', owns('incident', 'id'),
+  can('compliance.manage'),
+  body('active_ingredient').isString().trim().notEmpty(),
+  body('detected_mg_kg').optional({ values: 'null' }).isFloat({ min: 0 }),
+  validate,
+  async (req, res) => {
+    const { rows: [incident] } = await pool.query('SELECT id, lot_id FROM incidents WHERE id=$1', [req.params.id]);
+    if (!incident.lot_id) throw new HttpError(422, 'Incident has no lot to trace');
+    const facts = await gatherLot(incident.lot_id);
+    const detected = req.body.detected_mg_kg === undefined || req.body.detected_mg_kg === null ? null : Number(req.body.detected_mg_kg);
+    const suspects = rankSuspects({ lotFacts: facts, activeIngredient: req.body.active_ingredient, detectedMgKg: detected });
+    const cleared = clearedFarms(facts, suspects);
+    const farmIds = [...new Set([...suspects.map((s) => s.farm_id), ...cleared.map((c) => c.farm_id)])];
+    const { rows: names } = await pool.query(
+      'SELECT fm.id, fm.name AS farm_name, f.name AS farmer_name FROM farms fm JOIN farmers f ON f.id = fm.farmer_id WHERE fm.id = ANY($1::uuid[])', [farmIds]);
+    const byId = Object.fromEntries(names.map((n) => [n.id, n]));
+    const named = (x) => ({ ...x, farm_name: byId[x.farm_id]?.farm_name ?? null, farmer_name: byId[x.farm_id]?.farmer_name ?? null });
+    const trace = { active_ingredient: req.body.active_ingredient, detected_mg_kg: detected, traced_at: new Date().toISOString(),
+      suspects: suspects.map(named), clearedFarms: cleared.map(named) };
+    await withTransaction(async (client) => {
+      await client.query('UPDATE incidents SET root_cause_trace=$1 WHERE id=$2', [JSON.stringify(trace), req.params.id]);
+      await appendEvent(client, { orgId: req.user.org_id, type: 'incident.traced', entity: 'incident', entityId: req.params.id, actorId: req.user.id,
+        payload: { active_ingredient: trace.active_ingredient, detected_mg_kg: detected,
+          suspects: suspects.map((s) => ({ farm_id: s.farm_id, application_id: s.application_id, score: s.score })), cleared: cleared.map((c) => c.farm_id) } });
+    });
+    res.json(trace);
+  }
+);
+
 router.get('/learning-report', async (req, res) => {
   const org = req.user.org_id;
 
