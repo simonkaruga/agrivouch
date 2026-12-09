@@ -1,4 +1,5 @@
 import { test, before, after } from 'node:test';
+import { guardPool } from './helpers/guard.js';
 import assert from 'node:assert/strict';
 process.env.LEDGER_SIGNING_KEY ||= 'test-ledger-key';
 const { pool } = await import('./helpers/db.js');
@@ -7,6 +8,7 @@ const { seedRulePacks, seedOrg } = await import('../src/db/fixtures.js');
 const { request } = await import('./helpers/app.js');
 
 before(async () => {
+  await guardPool(pool);
   await pool.query('DROP SCHEMA IF EXISTS public CASCADE');
   await pool.query('CREATE SCHEMA public');
   await runMigrations(pool, { until: '006' });

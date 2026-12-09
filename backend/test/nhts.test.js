@@ -87,7 +87,12 @@ test('generating export records submission as generated', async () => {
   const ev = await pool.query(`SELECT payload FROM events WHERE type='nhts.export_generated' AND entity_id=$1`, [sub.id]);
   assert.equal(ev.rows[0].payload.sha256, sub.file_sha256);
   const list = await request().get('/api/export-docs/nhts/submissions').set(h);
-  assert.ok(list.body.some((s) => s.id === sub.id));
+  const listed = list.body.find((s) => s.id === sub.id);
+  assert.ok(listed);
+  // DATE columns come back as the calendar day requested, never shifted by timezone
+  const q = new URLSearchParams(period);
+  assert.equal(sub.period_from, q.get('from'));
+  assert.equal(listed.period_to, q.get('to'));
 });
 
 test('status changes only via patch and are ledgered', async () => {

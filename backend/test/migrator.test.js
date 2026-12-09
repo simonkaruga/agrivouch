@@ -1,9 +1,11 @@
 import { test, before, after } from 'node:test';
+import { guardPool } from './helpers/guard.js';
 import assert from 'node:assert/strict';
 import pool from '../src/db/pool.js';
 import { runMigrations } from '../src/db/migrator.js';
 
 before(async () => {
+  await guardPool(pool);
   await pool.query('DROP SCHEMA IF EXISTS public CASCADE');
   await pool.query('CREATE SCHEMA public');
 });
