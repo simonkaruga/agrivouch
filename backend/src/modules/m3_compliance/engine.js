@@ -83,23 +83,3 @@ export async function runComplianceCheck(applicationId) {
     return { ...check, earliest_safe_harvest: v.earliestSafeHarvest };
   });
 }
-
-/**
- * Calculate aggregate Vouch Score for a lot (average of its application checks).
- * Replaced by evaluateRelease(...).score in Round 2 Task 5.
- */
-export async function calculateLotVouchScore(lotId) {
-  const { rows } = await pool.query(
-    `SELECT AVG(cc.vouch_score)::integer as score
-     FROM lot_harvests lh
-     JOIN harvest_records hr ON hr.id = lh.harvest_id
-     JOIN crop_cycles cyc ON cyc.id = hr.crop_cycle_id
-     JOIN application_records ar ON ar.crop_cycle_id = cyc.id
-     JOIN compliance_checks cc ON cc.application_id = ar.id
-     WHERE lh.lot_id=$1`,
-    [lotId]
-  );
-  const score = rows[0]?.score ?? 100;
-  await pool.query(`UPDATE lots SET vouch_score=$1 WHERE id=$2`, [score, lotId]);
-  return score;
-}

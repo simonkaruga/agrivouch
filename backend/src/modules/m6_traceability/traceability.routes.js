@@ -6,7 +6,23 @@ import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
-import { calculateLotVouchScore } from '../m3_compliance/engine.js';
+import { can } from '../../auth/permissions.js';
+import { gatherLot } from '../../compliance/gatherLot.js';
+import { evaluateRelease, aggregateReleases } from '../../compliance/release.js';
+
+async function lotRelease(lotId) {
+  return evaluateRelease(await gatherLot(lotId), { stage: 'packing' });
+}
+
+async function consignmentRelease(consignmentId) {
+  const { rows: lots } = await pool.query(
+    `SELECT l.id, l.lot_code FROM consignment_lots cl JOIN lots l ON l.id = cl.lot_id WHERE cl.consignment_id=$1 ORDER BY l.lot_code`,
+    [consignmentId]);
+  const { rows: documents } = await pool.query('SELECT doc_type, status FROM export_documents WHERE consignment_id=$1', [consignmentId]);
+  const results = [];
+  for (const lot of lots) results.push({ lot, result: evaluateRelease(await gatherLot(lot.id), { stage: 'shipping', documents }) });
+  return aggregateReleases(results);
+}
 
 const router = Router();
 router.use(authenticate);
@@ -102,10 +118,33 @@ router.post('/lots/:id/harvests', owns('lot', 'id'),
           payload: { harvest_ids: linked }, actorId: req.user.id });
       }
     });
-    const score = await calculateLotVouchScore(req.params.id);
+    const { score } = await lotRelease(req.params.id);
+    await pool.query('UPDATE lots SET vouch_score=$1 WHERE id=$2', [score, req.params.id]);
     res.json({ message: 'Harvests linked', vouch_score: score });
   }
 );
+
+// GET /api/traceability/lots/:id/release — live, explainable release decision for packing
+router.get('/lots/:id/release', owns('lot', 'id'), async (req, res) => {
+  res.json(await lotRelease(req.params.id));
+});
+
+// POST /api/traceability/lots/:id/release — record the decision (with the rule-pack version it used)
+router.post('/lots/:id/release', owns('lot', 'id'), can('compliance.manage'), async (req, res) => {
+  const r = await lotRelease(req.params.id);
+  const row = await withTransaction(async (client) => {
+    const { rows: [d] } = await client.query(
+      `INSERT INTO release_decisions (org_id, lot_id, stage, decision, score, components, blockers, rule_pack_version, decided_by)
+       VALUES ($1,$2,'packing',$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [req.user.org_id, req.params.id, r.decision, r.score, JSON.stringify(r.components), JSON.stringify(r.blockers), r.rulePackVersion, req.user.id]);
+    await client.query('UPDATE lots SET vouch_score=$1 WHERE id=$2', [r.score, req.params.id]);
+    await appendEvent(client, { orgId: req.user.org_id, type: 'lot.release_decided', entity: 'lot', entityId: req.params.id, actorId: req.user.id,
+      payload: { release_decision_id: d.id, stage: 'packing', decision: r.decision, score: r.score, blockers: r.blockers.map((b) => b.code),
+        rule_pack_version: r.rulePackVersion, verified: r.verified } });
+    return d;
+  });
+  res.status(201).json({ ...row, verified: r.verified, sprays: r.sprays });
+});
 
 // PATCH /api/traceability/lots/:id/status
 router.patch('/lots/:id/status', owns('lot', 'id'),
@@ -248,6 +287,26 @@ router.get('/recall/:lotCode', owns('lotCode', 'lotCode'), async (req, res) => {
   );
   if (!rows[0]) return res.status(404).json({ error: 'Lot not found' });
   res.json(rows[0]);
+});
+
+// GET /api/traceability/consignments/:id/release — shipping-stage decision: worst lot wins, documents required
+router.get('/consignments/:id/release', owns('consignment', 'id'), async (req, res) => {
+  res.json(await consignmentRelease(req.params.id));
+});
+
+router.post('/consignments/:id/release', owns('consignment', 'id'), can('compliance.manage'), async (req, res) => {
+  const r = await consignmentRelease(req.params.id);
+  const row = await withTransaction(async (client) => {
+    const { rows: [d] } = await client.query(
+      `INSERT INTO release_decisions (org_id, consignment_id, stage, decision, score, components, blockers, rule_pack_version, decided_by)
+       VALUES ($1,$2,'shipping',$3,$4,$5,$6,$7,$8) RETURNING *`,
+      [req.user.org_id, req.params.id, r.decision, r.score, JSON.stringify({ lots: r.lots }), JSON.stringify(r.blockers), r.rulePackVersion, req.user.id]);
+    await appendEvent(client, { orgId: req.user.org_id, type: 'consignment.release_decided', entity: 'consignment', entityId: req.params.id,
+      actorId: req.user.id, payload: { release_decision_id: d.id, stage: 'shipping', decision: r.decision, score: r.score,
+        blockers: r.blockers.map((b) => b.code), lots: r.lots } });
+    return d;
+  });
+  res.status(201).json(row);
 });
 
 export default router;
