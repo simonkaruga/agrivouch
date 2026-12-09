@@ -9,7 +9,9 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U agrivouch -d agrivouch"]
+      # Check over TCP: during first-run initialisation Postgres listens on the local socket only,
+      # so a socket check reports healthy before the real server is up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U agrivouch -d agrivouch"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -45,11 +47,17 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Dump to a temp file and keep it only if pg_dump succeeds; retry in 5 minutes on failure.
     entrypoint: >
       sh -c 'while true; do
-        pg_dump -h db -U agrivouch -d agrivouch -Fc -f /backups/agrivouch-$$(date +%Y%m%d-%H%M).dump &&
-        find /backups -name "agrivouch-*.dump" -mtime +14 -delete;
-        sleep 86400;
+        f=/backups/agrivouch-$$(date +%Y%m%d-%H%M).dump;
+        if pg_dump -h db -U agrivouch -d agrivouch -Fc -f "$$f.partial"; then
+          mv "$$f.partial" "$$f";
+          find /backups -name "agrivouch-*.dump" -mtime +14 -delete;
+          echo "backup ok: $$f"; sleep 86400;
+        else
+          find /backups -name "*.partial" -delete; echo "backup failed, retrying in 300s"; sleep 300;
+        fi;
       done'
 
 volumes:
