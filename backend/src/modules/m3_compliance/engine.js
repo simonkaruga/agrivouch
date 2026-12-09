@@ -1,188 +1,92 @@
 import pool from '../../db/pool.js';
+import { appendEvent, withTransaction } from '../../ledger/ledger.js';
+import { evaluateSpray, farmDay } from '../../compliance/evaluateSpray.js';
+import { normaliseAi } from '../../compliance/normalise.js';
+
+const STATUS = { red: 'fail', amber: 'warn', green: 'pass' };
+const SCORE = { red: 0, amber: 60, green: 100 };
+
+/** Newest rule pack in force for crop → destination on the given day (default: today in Kenya). */
+export async function findActivePack(crop, destination, onDate = farmDay(new Date()), db = pool) {
+  const { rows } = await db.query(
+    `SELECT * FROM rule_packs
+     WHERE crop=$1 AND destination=$2 AND effective_from <= $3::date
+       AND (effective_to IS NULL OR effective_to >= $3::date)
+     ORDER BY effective_from DESC, created_at DESC LIMIT 1`,
+    [crop, destination, onDate]
+  );
+  return rows[0] ?? null;
+}
+
+/** PCPB register rows for one active ingredient (stored normalised by the importer). */
+export async function pcpbFor(activeIngredient, db = pool) {
+  const { rows } = await db.query(
+    `SELECT active_ingredient, crop, registered, reg_no, imported_at FROM pcpb_registrations WHERE active_ingredient=$1`,
+    [normaliseAi(activeIngredient)]
+  );
+  return rows;
+}
+
+/** Evaluate a would-be spray on a crop cycle. Used by the guardrail and by recorded sprays. */
+export async function evaluateForCycle(cycle, { activeIngredient, appliedAt, plannedHarvestAt }, db = pool) {
+  const applied = appliedAt ?? new Date();
+  const pack = await findActivePack(cycle.crop, cycle.destination, farmDay(applied), db);
+  return evaluateSpray({
+    activeIngredient, crop: cycle.crop, destination: cycle.destination, destinationCountry: cycle.destination_country,
+    appliedAt: applied, plannedHarvestAt: plannedHarvestAt ?? cycle.expected_harvest_at,
+    pack, pcpb: await pcpbFor(activeIngredient, db),
+  });
+}
 
 /**
- * Run a compliance check for a given application record.
- * Returns the saved compliance_check row.
+ * Evaluate a recorded application, store the verdict with the rule-pack version it was judged by,
+ * ledger it, and raise farmer alerts for red verdicts. Returns the compliance_checks row.
  */
 export async function runComplianceCheck(applicationId) {
-  const { rows: appRows } = await pool.query(
-    `SELECT ar.*, ip.active_ingredient, ip.trade_name,
-       cc.crop, cc.destination, cc.planted_at, cc.expected_harvest_at
-     FROM application_records ar
-     JOIN crop_cycles cc ON cc.id = ar.crop_cycle_id
-     LEFT JOIN input_products ip ON ip.id = ar.input_id
-     WHERE ar.id=$1`,
-    [applicationId]
-  );
-  const app = appRows[0];
-  if (!app) return null;
-
-  // Load active rule pack
-  const { rows: packRows } = await pool.query(
-    `SELECT * FROM rule_packs
-     WHERE crop=$1 AND destination=$2
-       AND effective_from <= CURRENT_DATE
-       AND (effective_to IS NULL OR effective_to >= CURRENT_DATE)
-     ORDER BY effective_from DESC LIMIT 1`,
-    [app.crop, app.destination]
-  );
-  const pack = packRows[0];
-  if (!pack) {
-    return await saveCheck(applicationId, null, 'warn', [
-      { type: 'no_rule_pack', message: `No rule pack found for ${app.crop} → ${app.destination}` }
-    ], 50);
-  }
-
-  const rules = pack.rules;
-  const violations = [];
-  let score = 100;
-
-  if (app.active_ingredient) {
-    const ai = app.active_ingredient.toLowerCase().trim();
-
-    // Check France overlay (destination_country = 'FR' within EU)
-    if (pack.country_overlays?.FR && app.destination_country === 'FR') {
-      const frSuspended = pack.country_overlays.FR.suspended_substances?.find(
-        s => s.active_ingredient.toLowerCase() === ai
-      );
-      if (frSuspended) {
-        violations.push({
-          type: 'banned_chemical',
-          severity: 'critical',
-          active_ingredient: app.active_ingredient,
-          country: 'FR',
-          message: `FRANCE SUSPENSION: ${app.trade_name ?? ai} is suspended for import into France (Jan 2026). ${frSuspended.reason}`,
-          message_sw: `UFARANSA KUSIMAMISHWA: ${app.trade_name ?? ai} imesimamishwa kuingizwa Ufaransa (Jan 2026).`
-        });
-        score -= 60;
-      }
-    }
-
-    // Check banned chemicals
-    const banned = rules.banned_chemicals?.find(
-      b => b.active_ingredient.toLowerCase() === ai
-    );
-    if (banned) {
-      violations.push({
-        type: 'banned_chemical',
-        severity: 'critical',
-        active_ingredient: app.active_ingredient,
-        message: `${app.trade_name ?? app.active_ingredient} is BANNED for ${app.destination} market. ${banned.reason}`,
-        message_sw: `${app.trade_name ?? app.active_ingredient} IMEPIGWA MARUFUKU kwa soko la ${app.destination}. ${banned.reason}`
-      });
-      score -= 60;
-    }
-
-    // Check PHI
-    const mrlRule = rules.mrls?.find(m => m.active_ingredient.toLowerCase() === ai);
-    if (mrlRule && app.expected_harvest_at) {
-      const appliedDate = new Date(app.applied_at);
-      const harvestDate = new Date(app.expected_harvest_at);
-      const daysDiff = Math.floor((harvestDate - appliedDate) / 86400000);
-      if (daysDiff < mrlRule.phi_days) {
-        violations.push({
-          type: 'phi_violation',
-          severity: 'high',
-          active_ingredient: app.active_ingredient,
-          phi_required: mrlRule.phi_days,
-          days_available: daysDiff,
-          message: `Pre-harvest interval violation: ${app.trade_name ?? ai} requires ${mrlRule.phi_days} days before harvest. Only ${daysDiff} days available.`,
-          message_sw: `Ukiukaji wa muda wa kusubiri: ${app.trade_name ?? ai} inahitaji siku ${mrlRule.phi_days} kabla ya mavuno. Siku ${daysDiff} tu zinapatikana.`
-        });
-        score -= 30;
-      }
-    }
-
-    // MRL risk warning (no residue data, flag for testing)
-    if (mrlRule && !banned) {
-      violations.push({
-        type: 'mrl_advisory',
-        severity: 'info',
-        active_ingredient: app.active_ingredient,
-        eu_mrl_mg_kg: mrlRule.eu_mrl_mg_kg,
-        message: `EU MRL for ${ai} is ${mrlRule.eu_mrl_mg_kg} mg/kg. Ensure application rate is within label guidance.`,
-        message_sw: `Kiwango cha EU cha ${ai} ni ${mrlRule.eu_mrl_mg_kg} mg/kg. Hakikisha kiwango cha matumizi kiko ndani ya mwongozo wa lebo.`
-      });
-    }
-  }
-
-  // Avocado dry matter advisory
-  if (rules.maturity && app.crop === 'avocado') {
-    violations.push({
-      type: 'mrl_advisory',
-      severity: 'info',
-      message: `Avocado maturity check required at packhouse intake: dry matter ${rules.maturity.dry_matter_min_pct}–${rules.maturity.dry_matter_max_pct}% depending on variety. ${rules.maturity.note}`,
-      message_sw: `Ukaguzi wa ukomavu wa avocado unahitajika: dry matter ${rules.maturity.dry_matter_min_pct}–${rules.maturity.dry_matter_max_pct}%.`
-    });
-  }
-
-  // EUDR flag for coffee
-  if (rules.eudr_applicable) {
-    violations.push({
-      type: 'general',
-      severity: 'info',
-      message: `EUDR applies to this crop. Ensure plot geolocation and deforestation-free evidence is complete. Deadline: 30 Dec 2026 (large/medium), 30 Jun 2027 (micro/small).`,
-      message_sw: `EUDR inatumika kwa zao hili. Hakikisha data ya eneo la shamba na ushahidi wa kutokukata miti umekamilika.`
-    });
-  }
-
-  score = Math.max(0, score);
-  const status = violations.some(v => v.severity === 'critical') ? 'fail'
-    : violations.some(v => v.severity === 'high') ? 'warn'
-    : 'pass';
-
-  return await saveCheck(applicationId, pack.id, status, violations, score);
-}
-
-async function saveCheck(applicationId, packId, status, violations, score) {
-  const { rows } = await pool.query(
-    `INSERT INTO compliance_checks (application_id, rule_pack_id, status, violations, vouch_score)
-     VALUES ($1,$2,$3,$4,$5)
-     ON CONFLICT (application_id) DO UPDATE
-       SET status=$3, violations=$4, vouch_score=$5, checked_at=NOW()
-     RETURNING *`,
-    [applicationId, packId, status, JSON.stringify(violations), score]
-  );
-
-  // Dispatch alerts for critical/high violations
-  if (violations.some(v => ['critical','high'].includes(v.severity))) {
-    await dispatchAlerts(applicationId, violations);
-  }
-
-  return rows[0];
-}
-
-async function dispatchAlerts(applicationId, violations) {
-  const { rows } = await pool.query(
-    `SELECT ar.*, f.id as farmer_id, f.phone as farmer_phone, f.language
+  const { rows: [app] } = await pool.query(
+    `SELECT ar.*, ip.active_ingredient, ip.trade_name, cc.crop, cc.destination, cc.destination_country,
+       cc.expected_harvest_at, fm.org_id, f.id AS farmer_id, f.phone AS farmer_phone
      FROM application_records ar
      JOIN crop_cycles cc ON cc.id = ar.crop_cycle_id
      JOIN plots p ON p.id = cc.plot_id
      JOIN farms fm ON fm.id = p.farm_id
      JOIN farmers f ON f.id = fm.farmer_id
+     LEFT JOIN input_products ip ON ip.id = ar.input_id
      WHERE ar.id=$1`,
     [applicationId]
   );
-  const rec = rows[0];
-  if (!rec) return;
+  if (!app) return null;
 
-  for (const v of violations.filter(v => ['critical','high'].includes(v.severity))) {
-    await pool.query(
-      `INSERT INTO alerts (farmer_id, type, message_en, message_sw, channel)
-       VALUES ($1,$2,$3,$4,$5)`,
-      [
-        rec.farmer_id,
-        v.type === 'banned_chemical' ? 'banned_chemical' : 'phi_violation',
-        v.message,
-        v.message_sw ?? v.message,
-        rec.farmer_phone ? 'sms' : 'app'
-      ]
+  const v = await evaluateForCycle(app, { activeIngredient: app.active_ingredient ?? app.trade_name ?? '', appliedAt: app.applied_at });
+  return withTransaction(async (client) => {
+    const { rows: [check] } = await client.query(
+      `INSERT INTO compliance_checks (application_id, rule_pack_id, rule_pack_version, status, verdict, verified, violations, vouch_score)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       ON CONFLICT (application_id) DO UPDATE SET rule_pack_id=$2, rule_pack_version=$3, status=$4, verdict=$5,
+         verified=$6, violations=$7, vouch_score=$8, checked_at=NOW()
+       RETURNING *`,
+      [applicationId, v.rulePackId, v.rulePackVersion, STATUS[v.verdict], v.verdict, v.verified,
+       JSON.stringify(v.reasons), SCORE[v.verdict]]
     );
-  }
+    await appendEvent(client, { orgId: app.org_id, type: 'compliance.checked', entity: 'application', entityId: applicationId,
+      payload: { verdict: v.verdict, rule_pack_id: v.rulePackId, rule_pack_version: v.rulePackVersion, verified: v.verified,
+        codes: v.reasons.map((r) => r.code), earliest_safe_harvest: v.earliestSafeHarvest } });
+    if (v.verdict === 'red') {
+      for (const r of v.reasons.filter((x) => ['critical', 'high'].includes(x.severity))) {
+        await client.query(
+          `INSERT INTO alerts (farmer_id, type, message_en, message_sw, channel) VALUES ($1,$2,$3,$4,$5)`,
+          [app.farmer_id, r.code === 'phi_violation' ? 'phi_violation' : r.code === 'banned' || r.code === 'country_suspension' ? 'banned_chemical' : 'general',
+           r.message_en, r.message_sw, app.farmer_phone ? 'sms' : 'app']
+        );
+      }
+    }
+    return { ...check, earliest_safe_harvest: v.earliestSafeHarvest };
+  });
 }
 
 /**
  * Calculate aggregate Vouch Score for a lot (average of its application checks).
+ * Replaced by evaluateRelease(...).score in Round 2 Task 5.
  */
 export async function calculateLotVouchScore(lotId) {
   const { rows } = await pool.query(

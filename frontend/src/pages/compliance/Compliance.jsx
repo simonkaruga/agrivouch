@@ -83,7 +83,7 @@ export default function Compliance() {
                         <td style={{ fontSize: 12, maxWidth: 280 }}>
                           {c.violations?.filter(v => v.severity !== 'info').map((v, i) => (
                             <div key={i} style={{ color: v.severity === 'critical' ? 'var(--red)' : 'var(--amber)', marginBottom: 2 }}>
-                              ⚠️ {v.message}
+                              ⚠️ {v.message_en ?? v.message}
                             </div>
                           ))}
                         </td>

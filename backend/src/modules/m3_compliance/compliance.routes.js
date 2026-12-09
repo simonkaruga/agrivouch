@@ -5,7 +5,9 @@ import { can } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
-import { runComplianceCheck } from './engine.js';
+import { runComplianceCheck, evaluateForCycle } from './engine.js';
+import { appendEvent, withTransaction } from '../../ledger/ledger.js';
+import { farmDay } from '../../compliance/evaluateSpray.js';
 
 const router = Router();
 router.use(authenticate);
@@ -13,12 +15,56 @@ router.use(authenticate);
 // GET /api/compliance/rule-packs
 router.get('/rule-packs', async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT id, crop, destination, version, effective_from, effective_to,
+    `SELECT id, crop, destination, version, effective_from, effective_to, verification_status, verified_at,
        rules->'destination_notes' as notes
      FROM rule_packs ORDER BY crop, destination, effective_from DESC`
   );
   res.json(rows);
 });
+
+// GET /api/compliance/rule-packs/active — packs in force today, for offline caching on field devices
+router.get('/rule-packs/active', async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT DISTINCT ON (crop, destination) id, crop, destination, version, effective_from, verification_status, rules
+     FROM rule_packs
+     WHERE effective_from <= $1::date AND (effective_to IS NULL OR effective_to >= $1::date)
+     ORDER BY crop, destination, effective_from DESC, created_at DESC`,
+    [farmDay(new Date())]
+  );
+  res.json(rows);
+});
+
+// POST /api/compliance/guardrail — check a spray BEFORE it happens. Records nothing but a ledger event.
+router.post('/guardrail',
+  can('farmops.write'),
+  body('crop_cycle_id').isUUID(),
+  body('input_id').optional({ values: 'null' }).isUUID(),
+  body('active_ingredient').optional({ values: 'null' }).isString().trim().notEmpty(),
+  body('applied_at').optional({ values: 'null' }).isISO8601(),
+  body('planned_harvest_at').optional({ values: 'null' }).isISO8601(),
+  body().custom((b) => { if (!b.input_id && !b.active_ingredient) throw new Error('input_id or active_ingredient is required'); return true; }),
+  validate,
+  async (req, res) => {
+    const { crop_cycle_id, input_id, applied_at, planned_harvest_at } = req.body;
+    const { rows: [cycle] } = await pool.query('SELECT * FROM crop_cycles WHERE id=$1', [crop_cycle_id]);
+    let ai = req.body.active_ingredient;
+    let trade_name = null;
+    if (input_id) {
+      const { rows: [p] } = await pool.query('SELECT trade_name, active_ingredient FROM input_products WHERE id=$1', [input_id]);
+      if (!p) return res.status(404).json({ error: 'Product not found' });
+      ai = p.active_ingredient || p.trade_name;
+      trade_name = p.trade_name;
+    }
+    const verdict = await evaluateForCycle(cycle, { activeIngredient: ai, appliedAt: applied_at, plannedHarvestAt: planned_harvest_at });
+    await withTransaction((client) => appendEvent(client, {
+      orgId: req.user.org_id, type: 'guardrail.checked', entity: 'crop_cycle', entityId: crop_cycle_id, actorId: req.user.id,
+      deviceId: req.get('x-device-id'),
+      payload: { active_ingredient: ai, input_id: input_id ?? null, trade_name, verdict: verdict.verdict,
+        codes: verdict.reasons.map((r) => r.code), rule_pack_id: verdict.rulePackId, rule_pack_version: verdict.rulePackVersion },
+    }));
+    res.json(verdict);
+  }
+);
 
 // GET /api/compliance/rule-packs/:id
 router.get('/rule-packs/:id', async (req, res) => {
@@ -60,7 +106,11 @@ router.post('/rule-packs/:id/overlay',
 
     const rules = existing[0].rules;
     if (!rules.country_overlays) rules.country_overlays = {};
-    rules.country_overlays[country_code] = { suspended_substances, notes, updated_at: new Date().toISOString() };
+    const today = farmDay(new Date());
+    rules.country_overlays[country_code] = {
+      suspended_substances: suspended_substances.map((x) => ({ ...x, source: x.source || x.reason || 'Country overlay', effective_from: x.effective_from || today })),
+      notes, updated_at: new Date().toISOString(),
+    };
 
     const { rows } = await pool.query(
       `UPDATE rule_packs SET rules=$1 WHERE id=$2 RETURNING id, crop, destination, version, rules->'country_overlays' AS overlays`,

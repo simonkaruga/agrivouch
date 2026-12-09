@@ -235,7 +235,7 @@ export default function FarmOps() {
             <div className={`alert-banner ${lastCheck.status === 'fail' ? 'error' : lastCheck.status === 'warn' ? 'warn' : 'success'}`}>
               <strong>Compliance: {lastCheck.status.toUpperCase()} — Vouch Score: {lastCheck.vouch_score}</strong>
               {lastCheck.violations?.filter(v => v.severity !== 'info').map((v, i) => (
-                <div key={i} style={{ marginTop: 4 }}>⚠️ {v.message}</div>
+                <div key={i} style={{ marginTop: 4 }}>⚠️ {v.message_en ?? v.message}</div>
               ))}
             </div>
           )}

@@ -1,3 +1,4 @@
+import { evaluateForCycle } from '../m3_compliance/engine.js';
 import { Router } from 'express';
 import pool from '../../db/pool.js';
 import { can } from '../../auth/permissions.js';
@@ -104,12 +105,12 @@ r.post('/scan', async (req, res) => {
   if (!product) return res.status(404).json({ error: 'Product not found. Check PCPB registration number.' });
 
   // Resolve crop cycle → crop, destination, expected_harvest_at
-  let crop = null, destination = null, expected_harvest_at = null;
+  let crop = null, destination = null, destination_country = null, expected_harvest_at = null;
   if (crop_cycle_id) {
     const { rows } = await pool.query(
-      `SELECT crop, destination, expected_harvest_at FROM crop_cycles WHERE id=$1`, [crop_cycle_id]
+      `SELECT crop, destination, destination_country, expected_harvest_at FROM crop_cycles WHERE id=$1`, [crop_cycle_id]
     );
-    if (rows[0]) { crop = rows[0].crop; destination = rows[0].destination; expected_harvest_at = rows[0].expected_harvest_at; }
+    if (rows[0]) ({ crop, destination, destination_country, expected_harvest_at } = rows[0]);
   }
 
   const reasons = [];
@@ -121,52 +122,13 @@ r.post('/scan', async (req, res) => {
     colour = 'red';
   }
 
-  // 2. Rule pack check if crop + destination known
+  // 2. Rule-pack guardrail (same deterministic evaluator as the field guardrail)
   if (crop && destination && product.active_ingredient) {
-    const { rows: packs } = await pool.query(
-      `SELECT rules FROM rule_packs
-       WHERE crop=$1 AND destination=$2
-         AND effective_from <= CURRENT_DATE
-         AND (effective_to IS NULL OR effective_to >= CURRENT_DATE)
-       ORDER BY effective_from DESC LIMIT 1`,
-      [crop, destination]
-    );
-    if (packs[0]) {
-      const rules = packs[0].rules;
-      const ai = product.active_ingredient.toLowerCase().trim();
-
-      const banned = (rules.banned_chemicals || []).find(b => b.active_ingredient.toLowerCase() === ai);
-      if (banned) {
-        reasons.push({ severity: 'critical', message_en: `BANNED for ${destination}: ${product.trade_name}. ${banned.reason}`, message_sw: `IMEPIGWA MARUFUKU kwa ${destination}: ${product.trade_name}.` });
-        colour = 'red';
-      }
-
-      // PHI check
-      const mrl = (rules.mrls || []).find(m => m.active_ingredient.toLowerCase() === ai);
-      if (mrl && expected_harvest_at) {
-        const daysToHarvest = Math.floor((new Date(expected_harvest_at) - new Date()) / 86400000);
-        if (daysToHarvest < mrl.phi_days) {
-          reasons.push({ severity: 'high', message_en: `PHI is ${mrl.phi_days} days but only ${daysToHarvest} days until harvest. Do not spray.`, message_sw: `PHI ni siku ${mrl.phi_days} lakini mavuno ni siku ${daysToHarvest} tu. Usinyunyizie.` });
-          if (colour !== 'red') colour = 'red';
-        } else {
-          reasons.push({ severity: 'info', message_en: `PHI: ${mrl.phi_days} days required, ${daysToHarvest} days available. OK.`, message_sw: `PHI: siku ${mrl.phi_days} zinahitajika, siku ${daysToHarvest} zinapatikana. Sawa.` });
-        }
-      }
-
-      // Country overlay check
-      if (rules.country_overlays) {
-        for (const [country, overlay] of Object.entries(rules.country_overlays)) {
-          const suspended = (overlay.suspended_substances || []).find(s => s.active_ingredient.toLowerCase() === ai);
-          if (suspended) {
-            reasons.push({ severity: 'high', message_en: `Suspended in ${country}: ${suspended.reason}`, message_sw: `Imesimamishwa katika ${country}.` });
-            if (colour === 'green') colour = 'amber';
-          }
-        }
-      }
-    } else {
-      reasons.push({ severity: 'info', message_en: `No rule pack found for ${crop} → ${destination}. Proceed with caution.`, message_sw: `Hakuna kanuni kwa ${crop} → ${destination}. Endelea kwa tahadhari.` });
-      colour = 'amber';
-    }
+    const v = await evaluateForCycle({ crop, destination, destination_country, expected_harvest_at },
+      { activeIngredient: product.active_ingredient, appliedAt: new Date() });
+    for (const x of v.reasons) reasons.push({ code: x.code, severity: x.severity, message_en: x.message_en, message_sw: x.message_sw, source: x.source, effective_from: x.effective_from });
+    if (v.verdict === 'red') colour = 'red';
+    else if (v.verdict === 'amber' && colour === 'green') colour = 'amber';
   }
 
   if (colour === 'green') {

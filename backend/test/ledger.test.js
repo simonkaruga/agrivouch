@@ -101,8 +101,8 @@ test('recording a spray writes a ledger event', async () => {
     .send({ crop_cycle_id: A.ids.cycle, input_id: A.ids.input, applied_at: new Date().toISOString() });
   assert.equal(res.status, 201);
   const ev = await request().get(`/api/ledger/events?entity=application&entity_id=${res.body.id}`).set('Authorization', `Bearer ${A.adminToken}`);
-  assert.equal(ev.body.length, 1);
-  assert.equal(ev.body[0].type, 'spray.recorded');
+  const types = ev.body.map((e) => e.type).sort();
+  assert.deepEqual(types, ['compliance.checked', 'spray.recorded'], 'the spray and its compliance decision are both ledgered');
 });
 
 test('registering a farmer and granting consent write ledger events', async () => {
