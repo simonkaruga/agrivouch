@@ -34,7 +34,7 @@
 ### Task 1: Rule pack model v2 and destination country
 
 **Files:**
-- Create: `backend/src/db/migrations/005_rules_v2.js`
+- Create: `backend/src/db/migrations/006_rules_v2.js`
 - Modify: `backend/src/db/fixtures.js` (seeded packs use the v2 shape)
 - Test: `backend/test/rules_v2.test.js`
 
@@ -68,7 +68,7 @@
   - `seeded packs are unverified`
   - `crop cycle accepts destination_country`: `POST /api/farm-ops/cycles` with `destination_country: 'FR'` stores `'FR'`.
 - [ ] **Step 2:** Run `cd backend && NODE_ENV=test node --test test/rules_v2.test.js`. Expected: FAIL.
-- [ ] **Step 3: Implement** migration 005. Rewrite `seedRulePacks` to the v2 shape. Let `POST /api/farm-ops/cycles`, `POST /api/traceability/lots` and `POST /api/traceability/consignments` accept and validate `destination_country` with `isISO31661Alpha2`.
+- [ ] **Step 3: Implement** migration 006. Rewrite `seedRulePacks` to the v2 shape. Let `POST /api/farm-ops/cycles`, `POST /api/traceability/lots` and `POST /api/traceability/consignments` accept and validate `destination_country` with `isISO31661Alpha2`.
 - [ ] **Step 4:** Run `npm test`. Expected: all pass.
 - [ ] **Step 5: Commit** with the message `feat: rule pack v2 model, destination country, PCPB registry table`.
 
@@ -125,7 +125,7 @@
 
 **Files:**
 - Modify: `backend/src/modules/m3_compliance/engine.js` (`runComplianceCheck` uses `evaluateSpray`), `backend/src/modules/m3_compliance/compliance.routes.js`
-- Create: `backend/src/db/migrations/006_checks_version.js`. Adds `compliance_checks.rule_pack_version TEXT`, `verdict TEXT CHECK (IN ('green','amber','red'))` and `verified BOOLEAN`.
+- Create: `backend/src/db/migrations/007_checks_version.js`. Adds `compliance_checks.rule_pack_version TEXT`, `verdict TEXT CHECK (IN ('green','amber','red'))` and `verified BOOLEAN`.
 - Test: `backend/test/guardrail.test.js`
 
 **Interfaces:**
@@ -186,7 +186,7 @@
 
 **Files:**
 - Create: `backend/src/compliance/release.js` (pure), `backend/src/compliance/yieldCaps.js`, `backend/src/compliance/gatherLot.js` (database gathering)
-- Create: `backend/src/db/migrations/007_release.js`. Adds the table `release_decisions(id, org_id, lot_id NULL, consignment_id NULL, stage TEXT CHECK (IN ('packing','shipping')), decision TEXT CHECK (IN ('RELEASE','HOLD','TEST_FIRST')), score INT, components JSONB, blockers JSONB, rule_pack_version TEXT, decided_by UUID, decided_at TIMESTAMPTZ DEFAULT NOW())`.
+- Create: `backend/src/db/migrations/008_release.js`. Adds the table `release_decisions(id, org_id, lot_id NULL, consignment_id NULL, stage TEXT CHECK (IN ('packing','shipping')), decision TEXT CHECK (IN ('RELEASE','HOLD','TEST_FIRST')), score INT, components JSONB, blockers JSONB, rule_pack_version TEXT, decided_by UUID, decided_at TIMESTAMPTZ DEFAULT NOW())`.
 - Modify: `backend/src/modules/m6_traceability/traceability.routes.js`
 - Test: `backend/test/release.test.js` (pure cases plus API cases)
 
@@ -253,7 +253,7 @@
 
 **Files:**
 - Modify: `backend/src/modules/m6_traceability/packhouse.routes.js` (`POST /receipts`)
-- Create: `backend/src/db/migrations/008_receipt_capacity.js`. Adds `delivery_receipts.capacity_flag BOOLEAN NOT NULL DEFAULT false`, `capacity_detail JSONB` and `crop_cycle_id UUID REFERENCES crop_cycles(id)`.
+- Create: `backend/src/db/migrations/009_receipt_capacity.js`. Adds `delivery_receipts.capacity_flag BOOLEAN NOT NULL DEFAULT false`, `capacity_detail JSONB` and `crop_cycle_id UUID REFERENCES crop_cycles(id)`.
 - Test: `backend/test/provenance.test.js`
 
 **Interfaces:**
@@ -279,7 +279,7 @@
 **Files:**
 - Modify: `backend/src/modules/m6_traceability/traceability.routes.js` (recall), `backend/src/modules/m14_rejection/rejection.routes.js`
 - Create: `backend/src/compliance/forensics.js`
-- Create: `backend/src/db/migrations/009_recall_drills.js`. Adds the table `recall_drills(id, org_id, lot_id, started_at, completed_at, elapsed_ms INT, farms_found INT, result JSONB, run_by UUID)`.
+- Create: `backend/src/db/migrations/010_recall_drills.js`. Adds the table `recall_drills(id, org_id, lot_id, started_at, completed_at, elapsed_ms INT, farms_found INT, result JSONB, run_by UUID)`.
 - Test: `backend/test/forensics.test.js`
 
 **Interfaces:**
@@ -329,7 +329,7 @@
 
 **Files:**
 - Create: `backend/src/documents/nhtsExport.js`
-- Create: `backend/src/db/migrations/010_nhts.js`. Adds the table `nhts_submissions(id, org_id, period_from DATE, period_to DATE, file_sha256 TEXT, record_counts JSONB, status TEXT CHECK (IN ('generated','submitted','acknowledged','rejected')) DEFAULT 'generated', reference TEXT, notes TEXT, created_by UUID, created_at, updated_at)`.
+- Create: `backend/src/db/migrations/011_nhts.js`. Adds the table `nhts_submissions(id, org_id, period_from DATE, period_to DATE, file_sha256 TEXT, record_counts JSONB, status TEXT CHECK (IN ('generated','submitted','acknowledged','rejected')) DEFAULT 'generated', reference TEXT, notes TEXT, created_by UUID, created_at, updated_at)`.
 - Modify: `backend/src/modules/m7_export_docs/exportDocs.routes.js`
 - Test: `backend/test/nhts.test.js`
 
@@ -359,7 +359,7 @@
 
 **Files:**
 - Create: `backend/src/modules/m18_portals/passport.routes.js`, mounted at `/api/public` with no authentication and a rate limit of 60 requests per minute per IP
-- Create: `backend/src/db/migrations/011_passport.js`. Adds `lots.passport_code TEXT UNIQUE`, generated as 10 base32 characters on lot creation and back-filled for existing lots.
+- Create: `backend/src/db/migrations/012_passport.js`. Adds `lots.passport_code TEXT UNIQUE`, generated as 10 base32 characters on lot creation and back-filled for existing lots.
 - Create: `frontend/src/pages/public/Passport.jsx`, routed at `/v/:code` outside the authenticated layout
 - Test: `backend/test/passport.test.js`
 
