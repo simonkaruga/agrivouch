@@ -51,6 +51,7 @@ const BODY = {
   'POST /api/production/:id/actuals': { week_start: '2026-12-07', actual_kg: 10 },
   'PATCH /api/packhouse/receipts/:id/payment': { payment_status: 'paid' },
   'POST /api/packhouse/eudr-check/:plotId': {},
+  'POST /api/rejection/incidents/:id/trace': { active_ingredient: 'abamectin' },
 };
 
 let A, B, routes;
