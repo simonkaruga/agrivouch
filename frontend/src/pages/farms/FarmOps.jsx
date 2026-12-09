@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import api from '../../api/client'
 import Modal from '../../components/Modal'
+import VerdictCard from '../../components/VerdictCard'
 
 function StatusBadge({ status }) {
   const map = { pass: 'badge-pass', warn: 'badge-warn', fail: 'badge-fail' }
@@ -20,6 +21,7 @@ export default function FarmOps() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [lastCheck, setLastCheck] = useState(null)
+  const [verdict, setVerdict] = useState(null) // pre-spray guardrail result for the current form
 
   const load = async () => {
     const [c, a, h, i, f] = await Promise.all([
@@ -46,6 +48,7 @@ export default function FarmOps() {
     setForm({})
     setError('')
     setLastCheck(null)
+    setVerdict(null)
     setShowModal(type)
   }
 
@@ -58,14 +61,33 @@ export default function FarmOps() {
     finally { setSaving(false) }
   }
 
-  const saveApplication = async e => {
-    e.preventDefault(); setError(''); setSaving(true)
+  const sprayKey = (f) => `${f.crop_cycle_id}|${f.input_id}|${f.applied_at}`
+
+  // Save without re-checking (used directly by "Record anyway" after a red verdict).
+  const recordApplication = async () => {
+    setError(''); setSaving(true)
     try {
-      const r = await api.post('/farm-ops/applications', form)
+      const applied_at = form.applied_at ? new Date(form.applied_at).toISOString() : form.applied_at
+      const r = await api.post('/farm-ops/applications', { ...form, applied_at })
       setLastCheck(r.data.compliance)
       load()
     } catch (err) { setError(err.response?.data?.error || 'Failed') }
     finally { setSaving(false) }
+  }
+
+  // Guardrail first: nothing is recorded unless the verdict is not red, or the user confirms.
+  const saveApplication = async e => {
+    e.preventDefault(); setError(''); setLastCheck(null)
+    if (!form.input_id) { setError('Choose the product that was (or will be) sprayed'); return }
+    setSaving(true)
+    let v
+    try {
+      const applied_at = form.applied_at ? new Date(form.applied_at).toISOString() : undefined
+      v = (await api.post('/compliance/guardrail', { crop_cycle_id: form.crop_cycle_id, input_id: form.input_id, applied_at })).data
+      setVerdict({ ...v, key: sprayKey(form) })
+    } catch (err) { setError(err.response?.data?.error || 'Could not check this spray'); setSaving(false); return }
+    setSaving(false)
+    if (v.verdict !== 'red') await recordApplication()
   }
 
   const saveHarvest = async e => {
@@ -208,6 +230,11 @@ export default function FarmOps() {
                   <option value="KE">Kenya (domestic)</option>
                 </select>
               </div>
+              <div className="form-group">
+                <label>Importing country</label>
+                <input value={form.destination_country || ''} maxLength={2} placeholder="e.g. FR, NL, DE"
+                  onChange={e => setForm(f => ({ ...f, destination_country: e.target.value.toUpperCase() || undefined }))} />
+              </div>
             </div>
             <div className="form-row">
               <div className="form-group">
@@ -231,12 +258,16 @@ export default function FarmOps() {
       {showModal === 'application' && (
         <Modal title="Record Spray Application" onClose={() => { setShowModal(null); setLastCheck(null) }}>
           {error && <div className="alert-banner error">{error}</div>}
+          {verdict && <VerdictCard verdict={verdict} />}
+          {verdict?.verdict === 'red' && !lastCheck && verdict.key === sprayKey(form) && (
+            <div className="alert-banner error" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <span>This spray breaks the rules above. Record it only if it has already happened.</span>
+              <button type="button" className="btn-danger btn-sm" onClick={recordApplication} disabled={saving}>Record anyway</button>
+            </div>
+          )}
           {lastCheck && (
             <div className={`alert-banner ${lastCheck.status === 'fail' ? 'error' : lastCheck.status === 'warn' ? 'warn' : 'success'}`}>
-              <strong>Compliance: {lastCheck.status.toUpperCase()} — Vouch Score: {lastCheck.vouch_score}</strong>
-              {lastCheck.violations?.filter(v => v.severity !== 'info').map((v, i) => (
-                <div key={i} style={{ marginTop: 4 }}>⚠️ {v.message_en ?? v.message}</div>
-              ))}
+              Spray recorded. Compliance {lastCheck.verdict?.toUpperCase() ?? lastCheck.status.toUpperCase()}, Vouch Score {lastCheck.vouch_score}, written to the ledger.
             </div>
           )}
           <form onSubmit={saveApplication}>
@@ -283,8 +314,8 @@ export default function FarmOps() {
               </div>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => { setShowModal(null); setLastCheck(null) }}>Close</button>
-              <button type="submit" className="btn-primary" disabled={saving}>{saving ? 'Checking…' : 'Save & Check Compliance'}</button>
+              <button type="button" className="btn-secondary" onClick={() => { setShowModal(null); setLastCheck(null); setVerdict(null) }}>Close</button>
+              <button type="submit" className="btn-primary" disabled={saving}>{saving ? 'Checking…' : 'Check & Save'}</button>
             </div>
           </form>
         </Modal>

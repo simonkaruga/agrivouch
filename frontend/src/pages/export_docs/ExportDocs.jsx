@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import api from '../../api/client'
+import NhtsExport from './NhtsExport'
 import Modal from '../../components/Modal'
 
 function StatusBadge({ status }) {
@@ -196,6 +197,7 @@ export default function ExportDocs() {
           </form>
         </Modal>
       )}
+      <NhtsExport />
     </div>
   )
 }

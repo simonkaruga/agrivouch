@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import api from '../../api/client'
 import Modal from '../../components/Modal'
+import ReleasePanel from '../../components/ReleasePanel'
 
 function StatusBadge({ status }) {
   const map = {
@@ -27,6 +28,7 @@ export default function Traceability() {
   const [recalling, setRecalling] = useState(false)
   const [linkTarget, setLinkTarget] = useState(null) // { type: 'lot'|'consignment', item }
   const [selectedIds, setSelectedIds] = useState([])
+  const [releaseTarget, setReleaseTarget] = useState(null) // { kind: 'lot'|'consignment', id, code }
 
   const load = () => Promise.all([
     api.get('/traceability/lots'),
@@ -122,7 +124,10 @@ export default function Traceability() {
                         <td>{l.harvest_count}</td>
                         <td style={{ fontSize: 13, color: 'var(--gray-400)' }}>{new Date(l.created_at).toLocaleDateString()}</td>
                         <td>
-                          <button className="btn-secondary btn-sm" onClick={() => { setLinkTarget({ type: 'lot', item: l }); setSelectedIds([]); setError('') }}>Link Harvests</button>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button className="btn-secondary btn-sm" onClick={() => { setLinkTarget({ type: 'lot', item: l }); setSelectedIds([]); setError('') }}>Link Harvests</button>
+                            <button className="btn-primary btn-sm" onClick={() => setReleaseTarget({ kind: 'lot', id: l.id, code: l.lot_code })}>Release</button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -148,7 +153,10 @@ export default function Traceability() {
                         </td>
                         <td><StatusBadge status={c.status} /></td>
                         <td>
-                          <button className="btn-secondary btn-sm" onClick={() => { setLinkTarget({ type: 'consignment', item: c }); setSelectedIds([]); setError('') }}>Link Lots</button>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button className="btn-secondary btn-sm" onClick={() => { setLinkTarget({ type: 'consignment', item: c }); setSelectedIds([]); setError('') }}>Link Lots</button>
+                            <button className="btn-primary btn-sm" onClick={() => setReleaseTarget({ kind: 'consignment', id: c.id, code: c.consignment_code })}>Release</button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -254,6 +262,11 @@ export default function Traceability() {
               </div>
             </div>
             <div className="form-group">
+              <label>Importing country</label>
+              <input value={form.destination_country || ''} maxLength={2} placeholder="e.g. NL, FR, DE"
+                onChange={e => setForm(f => ({ ...f, destination_country: e.target.value.toUpperCase() || undefined }))} />
+            </div>
+            <div className="form-group">
               <label>Quantity (kg)</label>
               <input type="number" step="0.1" value={form.quantity_kg || ''} onChange={e => setForm(f => ({ ...f, quantity_kg: e.target.value }))} />
             </div>
@@ -281,6 +294,11 @@ export default function Traceability() {
                 <option value="UK">UK</option>
                 <option value="UAE">UAE</option>
               </select>
+            </div>
+            <div className="form-group">
+              <label>Importing country</label>
+              <input value={form.destination_country || ''} maxLength={2} placeholder="e.g. NL, FR, DE"
+                onChange={e => setForm(f => ({ ...f, destination_country: e.target.value.toUpperCase() || undefined }))} />
             </div>
             <div className="form-row">
               <div className="form-group">
@@ -335,6 +353,11 @@ export default function Traceability() {
             <button className="btn-secondary" onClick={() => setLinkTarget(null)}>Cancel</button>
             <button className="btn-primary" onClick={linkLots} disabled={saving || !selectedIds.length}>{saving ? 'Linking…' : `Link ${selectedIds.length} Lot(s)`}</button>
           </div>
+        </Modal>
+      )}
+      {releaseTarget && (
+        <Modal title={`Vouched Release — ${releaseTarget.code}`} onClose={() => { setReleaseTarget(null); load() }}>
+          <ReleasePanel kind={releaseTarget.kind} id={releaseTarget.id} />
         </Modal>
       )}
     </div>

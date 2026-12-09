@@ -1,18 +1,80 @@
 import { useEffect, useState } from 'react'
 import api from '../../api/client'
+import { useAuth } from '../../context/AuthContext'
 
 function StatusBadge({ status }) {
   const map = { pass: 'badge-pass', warn: 'badge-warn', fail: 'badge-fail' }
   return <span className={`badge ${map[status] || 'badge-gray'}`}>{status}</span>
 }
 
+function RulePackConsole({ packs, onChange }) {
+  const current = packs.filter(p => !p.effective_to)
+  const [packId, setPackId] = useState('')
+  const [csv, setCsv] = useState('')
+  const [pcpb, setPcpb] = useState('')
+  const [rows, setRows] = useState([])
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  const target = packId || current[0]?.id || ''
+
+  const run = async (fn) => {
+    setBusy(true); setRows([]); setMsg('')
+    try { setMsg(await fn()); onChange() }
+    catch (e) { setRows(e.response?.data?.rows ?? []); setMsg(e.response?.data?.error || 'Request failed') }
+    finally { setBusy(false) }
+  }
+  const importMrl = () => run(async () => {
+    const { data } = await api.post(`/compliance/rule-packs/${target}/import`, { csv })
+    setCsv(''); return `Imported version ${data.version} (unverified). It now applies from today.`
+  })
+  const importPcpb = () => run(async () => {
+    const { data } = await api.post('/compliance/pcpb/import', { csv: pcpb })
+    setPcpb(''); return `${data.imported} PCPB registration rows imported.`
+  })
+
+  return (
+    <div className="card" style={{ marginTop: 16, background: 'var(--gray-50)' }}>
+      <h3 style={{ marginTop: 0 }}>Rule pack console (platform admin)</h3>
+      <p style={{ fontSize: 13, color: 'var(--gray-600)', marginTop: 0 }}>Whole files only: any bad line rejects the import. See docs/rule-pack-import.md for the templates.</p>
+      {msg && <div className={`alert-banner ${rows.length || /fail|reject/i.test(msg) ? 'error' : 'success'}`}>{msg}
+        {rows.length > 0 && <ul className="row-errors">{rows.map(r => <li key={r.row}>Line {r.row}: {r.message}</li>)}</ul>}
+      </div>}
+      <div className="form-row">
+        <div className="form-group">
+          <label htmlFor="mrl-pack">Pack to replace</label>
+          <select id="mrl-pack" value={target} onChange={e => setPackId(e.target.value)}>
+            {current.map(p => <option key={p.id} value={p.id}>{p.crop.replace('_', ' ')} → {p.destination} ({p.version})</option>)}
+          </select>
+        </div>
+      </div>
+      <div className="form-group">
+        <label htmlFor="mrl-csv">MRL CSV</label>
+        <textarea id="mrl-csv" rows={5} value={csv} onChange={e => setCsv(e.target.value)} style={{ fontFamily: 'monospace', fontSize: 12 }}
+          placeholder="active_ingredient,status,mrl_mg_kg,phi_days,source,source_url,effective_from" />
+      </div>
+      <button className="btn-primary btn-sm" onClick={importMrl} disabled={busy || !csv.trim() || !target}>Import new version</button>
+      <div className="form-group" style={{ marginTop: 16 }}>
+        <label htmlFor="pcpb-csv">PCPB register CSV</label>
+        <textarea id="pcpb-csv" rows={4} value={pcpb} onChange={e => setPcpb(e.target.value)} style={{ fontFamily: 'monospace', fontSize: 12 }}
+          placeholder="active_ingredient,crop,registered,reg_no,trade_name" />
+      </div>
+      <button className="btn-secondary btn-sm" onClick={importPcpb} disabled={busy || !pcpb.trim()}>Import PCPB register</button>
+    </div>
+  )
+}
+
 export default function Compliance() {
+  const { user } = useAuth() ?? {}
+  const isPlatform = user?.org_type === 'agrivouch'
   const [tab, setTab] = useState('checks')
   const [checks, setChecks] = useState([])
   const [alerts, setAlerts] = useState([])
   const [rulePacks, setRulePacks] = useState([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState('')
+
+  const reloadPacks = () => api.get('/compliance/rule-packs').then(r => setRulePacks(r.data))
+  const verify = async (id) => { await api.post(`/compliance/rule-packs/${id}/verify`); reloadPacks() }
 
   useEffect(() => {
     Promise.all([
@@ -115,22 +177,27 @@ export default function Compliance() {
             )}
 
             {tab === 'packs' && (
-              <table>
-                <thead><tr><th>Crop</th><th>Destination</th><th>Version</th><th>Effective From</th><th>Banned Chemicals</th><th>MRL Rules</th><th>Notes</th></tr></thead>
-                <tbody>
-                  {rulePacks.map(p => (
-                    <tr key={p.id}>
-                      <td style={{ fontWeight: 600, textTransform: 'capitalize' }}>{p.crop.replace('_',' ')}</td>
-                      <td><span className="badge badge-info">{p.destination}</span></td>
-                      <td>{p.version}</td>
-                      <td style={{ fontSize: 13 }}>{new Date(p.effective_from).toLocaleDateString()}</td>
-                      <td>{p.rules?.banned_chemicals?.length ?? 0}</td>
-                      <td>{p.rules?.mrls?.length ?? 0}</td>
-                      <td style={{ fontSize: 12, color: 'var(--gray-600)' }}>{p.notes ?? '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <>
+                <table>
+                  <thead><tr><th>Crop</th><th>Destination</th><th>Version</th><th>In force</th><th>Status</th><th>Notes</th>{isPlatform && <th></th>}</tr></thead>
+                  <tbody>
+                    {rulePacks.map(p => (
+                      <tr key={p.id} style={p.effective_to ? { opacity: 0.55 } : undefined}>
+                        <td style={{ fontWeight: 600, textTransform: 'capitalize' }}>{p.crop.replace('_',' ')}</td>
+                        <td><span className="badge badge-info">{p.destination}</span></td>
+                        <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{p.version}</td>
+                        <td style={{ fontSize: 13 }}>{new Date(p.effective_from).toLocaleDateString()}{p.effective_to ? ` – ${new Date(p.effective_to).toLocaleDateString()}` : ' – now'}</td>
+                        <td>{p.verification_status === 'verified'
+                          ? <span className="badge badge-pass" title={p.verified_at ? `Verified ${new Date(p.verified_at).toLocaleDateString()}` : ''}>Verified</span>
+                          : <span className="badge-unverified">Unverified</span>}</td>
+                        <td style={{ fontSize: 12, color: 'var(--gray-600)' }}>{p.notes ?? '—'}</td>
+                        {isPlatform && <td>{p.verification_status !== 'verified' && <button className="btn-secondary btn-sm" onClick={() => verify(p.id)}>Verify</button>}</td>}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {isPlatform && <RulePackConsole packs={rulePacks} onChange={reloadPacks} />}
+              </>
             )}
           </>
         )}

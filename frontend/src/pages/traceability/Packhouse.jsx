@@ -19,6 +19,7 @@ export default function Packhouse() {
   const [eudrChecks, setEudrChecks] = useState([])
   const [lots, setLots] = useState([])
   const [farmers, setFarmers] = useState([])
+  const [cycles, setCycles] = useState([])
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(null)
   const [form, setForm] = useState({})
@@ -32,9 +33,10 @@ export default function Packhouse() {
     api.get('/packhouse/eudr-checks'),
     api.get('/traceability/lots'),
     api.get('/farmers'),
-  ]).then(([i, r, e, l, f]) => {
+    api.get('/farm-ops/cycles'),
+  ]).then(([i, r, e, l, f, c]) => {
     setIntake(i.data); setReceipts(r.data); setEudrChecks(e.data)
-    setLots(l.data); setFarmers(f.data)
+    setLots(l.data); setFarmers(f.data); setCycles(c.data)
   }).finally(() => setLoading(false))
 
   useEffect(() => { load() }, [])
@@ -117,7 +119,7 @@ export default function Packhouse() {
             {tab === 'receipts' && (
               receipts.length === 0 ? <div className="empty-state">No delivery receipts yet</div> : (
                 <table>
-                  <thead><tr><th>Receipt</th><th>Farmer</th><th>Lot</th><th>Delivered</th><th>Qty (kg)</th><th>Price/kg</th><th>Total (KES)</th><th>Payment</th></tr></thead>
+                  <thead><tr><th>Receipt</th><th>Farmer</th><th>Lot</th><th>Delivered</th><th>Qty (kg)</th><th>Price/kg</th><th>Total (KES)</th><th>Capacity</th><th>Payment</th></tr></thead>
                   <tbody>
                     {receipts.map(r => (
                       <tr key={r.id}>
@@ -128,6 +130,9 @@ export default function Packhouse() {
                         <td>{r.quantity_kg}</td>
                         <td>{r.price_per_kg ?? '—'}</td>
                         <td style={{ fontWeight: 600 }}>{r.total_amount ? Number(r.total_amount).toLocaleString() : '—'}</td>
+                        <td>{r.capacity_flag
+                          ? <span className="badge badge-fail" title={r.capacity_detail ? `Delivered ${Number(r.capacity_detail.delivered_kg).toLocaleString()} kg this cycle; plausible maximum ${Number(r.capacity_detail.cap_kg).toLocaleString()} kg for ${r.capacity_detail.area_ha} ha of ${String(r.capacity_detail.crop).replace('_', ' ')}` : ''}>Over yield cap · spot check</span>
+                          : <span className="badge badge-pass">OK</span>}</td>
                         <td><StatusBadge status={r.payment_status} /></td>
                       </tr>
                     ))}
@@ -238,9 +243,18 @@ export default function Packhouse() {
           <form onSubmit={saveReceipt}>
             <div className="form-group">
               <label>Farmer *</label>
-              <select value={form.farmer_id || ''} onChange={e => setForm(f => ({ ...f, farmer_id: e.target.value }))} required>
+              <select value={form.farmer_id || ''} onChange={e => setForm(f => ({ ...f, farmer_id: e.target.value, crop_cycle_id: '' }))} required>
                 <option value="">Select farmer…</option>
                 {farmers.map(f => <option key={f.id} value={f.id}>{f.name} — {f.phone || f.location_name}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label>Crop Cycle *</label>
+              <select value={form.crop_cycle_id || ''} onChange={e => setForm(f => ({ ...f, crop_cycle_id: e.target.value }))} required disabled={!form.farmer_id}>
+                <option value="">{form.farmer_id ? 'Select crop cycle…' : 'Select a farmer first'}</option>
+                {cycles.filter(c => c.farmer_id === form.farmer_id).map(c => (
+                  <option key={c.id} value={c.id}>{c.crop?.replace('_', ' ')} — {c.plot_name} ({c.farm_name})</option>
+                ))}
               </select>
             </div>
             <div className="form-group">

@@ -16,7 +16,7 @@ router.use(authenticate);
 
 router.get('/cycles', async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT cc.*, p.name as plot_name, fm.name as farm_name, f.name as farmer_name
+    `SELECT cc.*, p.name as plot_name, fm.name as farm_name, f.name as farmer_name, fm.farmer_id
      FROM crop_cycles cc
      JOIN plots p ON p.id = cc.plot_id
      JOIN farms fm ON fm.id = p.farm_id

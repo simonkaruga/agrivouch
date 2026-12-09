@@ -7,6 +7,58 @@ function StatusBadge({ status }) {
   return <span className={`badge ${map[status] || 'badge-gray'}`}>{status?.replace(/_/g, ' ')}</span>
 }
 
+function TraceCause({ incident }) {
+  const [form, setForm] = useState({ active_ingredient: '', detected_mg_kg: '' })
+  const [result, setResult] = useState(incident.root_cause_trace ?? null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const run = async e => {
+    e.preventDefault(); setError(''); setBusy(true)
+    try {
+      const body = { active_ingredient: form.active_ingredient, ...(form.detected_mg_kg !== '' ? { detected_mg_kg: Number(form.detected_mg_kg) } : {}) }
+      setResult((await api.post(`/rejection/incidents/${incident.id}/trace`, body)).data)
+    } catch (err) { setError(err.response?.data?.error || 'Trace failed') }
+    finally { setBusy(false) }
+  }
+  if (!incident.lot_id) return <div className="alert-banner warn">Link this incident to a lot to trace its cause.</div>
+  return (
+    <div>
+      <form onSubmit={run} className="form-row" style={{ alignItems: 'flex-end' }}>
+        <div className="form-group">
+          <label htmlFor="trace-ai">Residue found (active ingredient) *</label>
+          <input id="trace-ai" value={form.active_ingredient} onChange={e => setForm(f => ({ ...f, active_ingredient: e.target.value }))} placeholder="e.g. lambda-cyhalothrin" required />
+        </div>
+        <div className="form-group">
+          <label htmlFor="trace-mgkg">Detected mg/kg</label>
+          <input id="trace-mgkg" type="number" step="0.001" min="0" value={form.detected_mg_kg} onChange={e => setForm(f => ({ ...f, detected_mg_kg: e.target.value }))} />
+        </div>
+        <div className="form-group"><button className="btn-primary" disabled={busy}>{busy ? 'Tracing…' : 'Trace cause'}</button></div>
+      </form>
+      {error && <div className="alert-banner error">{error}</div>}
+      {result && (
+        <>
+          <h3 style={{ fontSize: 15 }}>Most likely sources ({result.suspects.length})</h3>
+          {result.suspects.length === 0 ? <div className="empty-state">No recorded spray of {result.active_ingredient} in this lot's farms.</div> : (
+            <table>
+              <thead><tr><th>#</th><th>Farm</th><th>Sprayed</th><th>Days before harvest</th><th>PHI</th><th>Score</th></tr></thead>
+              <tbody>{result.suspects.map((x, i) => (
+                <tr key={x.application_id} style={x.phi_broken ? { background: 'var(--red-light)' } : undefined}>
+                  <td>{i + 1}</td><td>{x.farm_name} <span style={{ color: 'var(--gray-600)' }}>({x.farmer_name})</span></td>
+                  <td style={{ fontSize: 13 }}>{new Date(x.applied_at).toLocaleDateString()}</td>
+                  <td>{x.days_before_harvest}</td><td>{x.phi_days ?? 'unknown'}{x.phi_broken ? ' — broken' : ''}</td><td>{x.score}</td>
+                </tr>))}
+              </tbody>
+            </table>
+          )}
+          <h3 style={{ fontSize: 15, marginTop: 16 }}>Cleared farms ({result.clearedFarms.length})</h3>
+          <p style={{ fontSize: 13, color: 'var(--gray-600)', marginTop: 0 }}>These farms supplied the lot but never recorded this ingredient, so they can keep supplying while you investigate.</p>
+          <ul style={{ fontSize: 14 }}>{result.clearedFarms.map(c => <li key={c.farm_id}>{c.farm_name} ({c.farmer_name})</li>)}</ul>
+        </>
+      )}
+    </div>
+  )
+}
+
 export default function Rejection() {
   const [incidents, setIncidents] = useState([])
   const [consignments, setConsignments] = useState([])
@@ -85,6 +137,7 @@ export default function Rejection() {
                       <div style={{ display: 'flex', gap: 4 }}>
                         <button className="btn-secondary btn-sm" onClick={() => { setSelected(i); setForm({ root_cause: i.root_cause || '', status: i.status }); setShowModal('update') }}>Update</button>
                         <button className="btn-secondary btn-sm" onClick={() => updateIncident(i.id, { status: 'closed' })}>Close</button>
+                        <button className="btn-primary btn-sm" onClick={() => { setSelected(i); setShowModal('trace') }}>Trace cause</button>
                       </div>
                     )}
                   </td>
@@ -169,6 +222,11 @@ export default function Rejection() {
               <button type="submit" className="btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Update'}</button>
             </div>
           </form>
+        </Modal>
+      )}
+      {showModal === 'trace' && selected && (
+        <Modal title={`Trace cause — ${selected.lot_code || 'incident'}`} onClose={() => { setShowModal(null); load() }}>
+          <TraceCause incident={selected} />
         </Modal>
       )}
     </div>

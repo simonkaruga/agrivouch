@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import api from '../../api/client'
+import AuditPack from './AuditPack'
 import Modal from '../../components/Modal'
 
 function StatusBadge({ status }) {
@@ -61,6 +62,8 @@ export default function Certification() {
           {tab === 'ncs' && <button className="btn-primary btn-sm" onClick={() => { setForm({}); setError(''); setShowModal('nc') }}>+ Non-Conformance</button>}
         </div>
       </div>
+
+      <AuditPack farms={farms} />
 
       <div className="stat-grid" style={{ marginBottom: 20 }}>
         {[
