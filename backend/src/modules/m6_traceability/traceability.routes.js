@@ -69,7 +69,7 @@ router.get('/lots/:id', owns('lot', 'id'), async (req, res) => {
     [req.params.id, req.user.org_id]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Not found' });
-  res.json(rows[0]);
+  res.json({ ...rows[0], passport_url: `/v/${rows[0].passport_code}` });
 });
 
 router.post('/lots',
