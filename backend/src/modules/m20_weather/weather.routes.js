@@ -9,11 +9,11 @@ r.use(authenticate);
 // ── Alerts ─────────────────────────────────────────────────────────────────
 r.get('/alerts', async (req, res) => {
   const { county, status } = req.query;
-  const conditions = [];
-  const params = [];
+  const params = [req.user.org_id];
+  const conditions = ['org_id = $1'];
   if (county) { params.push(county); conditions.push(`county = $${params.length}`); }
   if (status) { params.push(status); conditions.push(`status = $${params.length}`); }
-  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const where = `WHERE ${conditions.join(' AND ')}`;
   const { rows } = await pool.query(
     `SELECT * FROM weather_alerts ${where} ORDER BY valid_from DESC LIMIT 50`, params
   );
@@ -45,10 +45,10 @@ r.get('/readings', async (req, res) => {
   const { farm_id } = req.query;
   const { rows } = await pool.query(
     `SELECT wr.*, f.name AS farm_name FROM weather_readings wr
-     LEFT JOIN farms f ON f.id = wr.farm_id
-     WHERE ($1::uuid IS NULL OR wr.farm_id = $1)
+     JOIN farms f ON f.id = wr.farm_id
+     WHERE f.org_id = $2 AND ($1::uuid IS NULL OR wr.farm_id = $1)
      ORDER BY wr.recorded_at DESC LIMIT 100`,
-    [farm_id || null]
+    [farm_id || null, req.user.org_id]
   );
   res.json(rows);
 });

@@ -35,6 +35,8 @@ async function issueTokens(user, familyId = randomUUID(), db = pool) {
 }
 
 /** Checks a secret against a user row with lockout. Returns 'ok' | 'bad' | 'locked'. */
+const REFRESH_GRACE_MS = 30_000;
+
 async function checkSecret(user, secret, hashField) {
   if (!user) return 'bad';
   if (user.locked_until && new Date(user.locked_until) > new Date()) return 'locked';
@@ -43,12 +45,12 @@ async function checkSecret(user, secret, hashField) {
     await pool.query(`UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=$1`, [user.id]);
     return 'ok';
   }
-  const attempts = (user.failed_attempts ?? 0) + 1;
+  // Single atomic statement: concurrent failures cannot overwrite each other's count.
   await pool.query(
-    `UPDATE users SET failed_attempts=$1::int,
-       locked_until = CASE WHEN $1::int >= $2::int THEN NOW() + ($3 || ' minutes')::interval ELSE NULL END
-     WHERE id=$4`,
-    [attempts, MAX_ATTEMPTS, String(LOCK_MINUTES), user.id]
+    `UPDATE users SET failed_attempts = failed_attempts + 1,
+       locked_until = CASE WHEN failed_attempts + 1 >= $1::int THEN NOW() + ($2 || ' minutes')::interval ELSE locked_until END
+     WHERE id=$3`,
+    [MAX_ATTEMPTS, String(LOCK_MINUTES), user.id]
   );
   return 'bad';
 }
@@ -128,14 +130,26 @@ router.post('/refresh', body('refreshToken').isString().notEmpty(), validate, as
     );
     const rt = rows[0];
     if (!rt) { await client.query('ROLLBACK'); return res.status(401).json({ error: 'Invalid refresh token' }); }
-    if (rt.revoked_at || new Date(rt.expires_at) < new Date()) {
-      await client.query(`UPDATE refresh_tokens SET revoked_at=COALESCE(revoked_at, NOW()) WHERE family_id=$1`, [rt.family_id]);
+    const expired = new Date(rt.expires_at) < new Date();
+    const inGrace = rt.revoked_at && rt.revoked_reason === 'rotated'
+      && Date.now() - new Date(rt.revoked_at).getTime() < REFRESH_GRACE_MS;
+    let familyLive = false;
+    if (inGrace && !expired) {
+      const { rows: live } = await client.query(
+        `SELECT 1 FROM refresh_tokens WHERE family_id=$1 AND revoked_at IS NULL AND expires_at > NOW() LIMIT 1`, [rt.family_id]);
+      familyLive = live.length > 0;
+    }
+    if (expired || (rt.revoked_at && !(inGrace && familyLive))) {
+      await client.query(
+        `UPDATE refresh_tokens SET revoked_at=COALESCE(revoked_at, NOW()), revoked_reason=COALESCE(revoked_reason, 'reuse') WHERE family_id=$1`,
+        [rt.family_id]);
       await client.query('COMMIT');
       return res.status(401).json({ error: 'Invalid refresh token' });
     }
     const user = (await client.query(USER_SQL + 'u.id=$1', [rt.user_id])).rows[0];
     if (!user) { await client.query('ROLLBACK'); return res.status(401).json({ error: 'Invalid refresh token' }); }
-    await client.query(`UPDATE refresh_tokens SET revoked_at=NOW() WHERE id=$1`, [rt.id]);
+    // A token used again inside the grace window gets a sibling in the same family; it is not re-revoked.
+    if (!rt.revoked_at) await client.query(`UPDATE refresh_tokens SET revoked_at=NOW(), revoked_reason='rotated' WHERE id=$1`, [rt.id]);
     const tokens = await issueTokens(user, rt.family_id, client);
     await client.query('COMMIT');
     res.json({ ...tokens, user: publicUser(user) });
@@ -149,7 +163,7 @@ router.post('/refresh', body('refreshToken').isString().notEmpty(), validate, as
 
 // POST /api/auth/logout
 router.post('/logout', body('refreshToken').isString().notEmpty(), validate, async (req, res) => {
-  await pool.query(`UPDATE refresh_tokens SET revoked_at=NOW() WHERE token_hash=$1 AND revoked_at IS NULL`, [sha256(req.body.refreshToken)]);
+  await pool.query(`UPDATE refresh_tokens SET revoked_at=NOW(), revoked_reason='logout' WHERE token_hash=$1 AND revoked_at IS NULL`, [sha256(req.body.refreshToken)]);
   res.json({ message: 'Logged out' });
 });
 

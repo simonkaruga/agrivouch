@@ -17,16 +17,19 @@ try {
        VALUES ($1,'Jane Field Officer','jane@agrivouch.com','+254700000001',$2,'field_officer')`,
       [fx.orgId, foHash]
     );
-    const platformOrg = (await pool.query(`INSERT INTO organisations (name, type) VALUES ('Agrivouch Platform','agrivouch') RETURNING id`)).rows[0].id;
-    const paHash = await bcrypt.hash('Platform1234!', 10);
-    await pool.query(
-      `INSERT INTO users (org_id, name, email, password_hash, role) VALUES ($1,'Agrivouch Platform Admin','platform@agrivouch.com',$2,'admin')`,
-      [platformOrg, paHash]
-    );
     console.log('Seed complete');
-    console.log('  Platform admin (rule packs, reference data): platform@agrivouch.com / Platform1234!');
     console.log('  Admin: admin@agrivouch.com / Admin1234!');
     console.log('  Field officer: jane@agrivouch.com / Field1234!');
+  }
+  // Seeded independently so databases created before the platform org existed also get it.
+  const pa = await pool.query(`SELECT 1 FROM users WHERE email='platform@agrivouch.com'`);
+  if (!pa.rows.length) {
+    const platformOrg = (await pool.query(`INSERT INTO organisations (name, type) VALUES ('Agrivouch Platform','agrivouch') RETURNING id`)).rows[0].id;
+    await pool.query(
+      `INSERT INTO users (org_id, name, email, password_hash, role) VALUES ($1,'Agrivouch Platform Admin','platform@agrivouch.com',$2,'admin')`,
+      [platformOrg, await bcrypt.hash('Platform1234!', 10)]
+    );
+    console.log('  Platform admin (rule packs, reference data): platform@agrivouch.com / Platform1234!');
   }
 } catch (err) {
   console.error('Seed failed:', err.message);

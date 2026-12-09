@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { createHash, randomBytes } from 'crypto';
 import pool from '../../db/pool.js';
 import { owns } from '../../lib/tenancy.js';
+import { can } from '../../auth/permissions.js';
 import { authenticate } from '../../middleware/auth.js';
 
 const r = Router();
@@ -62,7 +63,7 @@ r.get('/keys', async (req, res) => {
   res.json(rows);
 });
 
-r.post('/keys', async (req, res) => {
+r.post('/keys', can('apikeys.manage'), async (req, res) => {
   const { name, scopes, expires_at } = req.body;
   const validScopes = ['read', 'write', 'finance', 'admin'];
   const requestedScopes = (scopes || ['read']).filter(s => validScopes.includes(s));
@@ -77,7 +78,7 @@ r.post('/keys', async (req, res) => {
   res.status(201).json({ ...rows[0], key: raw, warning: 'Store this key securely — it will not be shown again.' });
 });
 
-r.delete('/keys/:id', owns('apiKey', 'id'), async (req, res) => {
+r.delete('/keys/:id', can('apikeys.manage'), owns('apiKey', 'id'), async (req, res) => {
   await pool.query(
     `UPDATE api_keys SET is_active=FALSE WHERE id=$1 AND org_id=$2`,
     [req.params.id, req.user.org_id]
@@ -121,7 +122,7 @@ r.get('/v1/consignments', apiKeyAuth, logUsage, requireScope('read'), async (req
   res.json({ data: rows, count: rows.length });
 });
 
-r.get('/v1/compliance/:lot_id', apiKeyAuth, logUsage, requireScope('read'), async (req, res) => {
+r.get('/v1/compliance/:lot_id', apiKeyAuth, logUsage, requireScope('read'), owns('lot', 'lot_id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT cc.status, cc.vouch_score, cc.violations, cc.checked_at
      FROM compliance_checks cc

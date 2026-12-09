@@ -11,6 +11,7 @@ export const PERMISSIONS = {
   'packhouse.write': ['admin', 'exporter_manager', 'packhouse'],
   'compliance.manage': ['admin', 'exporter_manager', 'compliance_manager'],
   'ledger.verify': ['admin', 'exporter_manager', 'compliance_manager', 'auditor'],
+  'apikeys.manage': ['admin', 'exporter_manager'],
   'admin.platform': ['admin'],
   'reference.write': ['admin'],
 };

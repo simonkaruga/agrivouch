@@ -47,7 +47,7 @@ export function createApp() {
   app.use(cors({ origin: origins, credentials: true }));
   const limitAuth = process.env.NODE_ENV !== 'test' || process.env.RATE_LIMIT_TEST === '1';
   if (limitAuth) {
-    app.use('/api/auth', rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false,
+    app.use(['/api/auth/login', '/api/auth/pin-login', '/api/auth/register'], rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false,
       message: { error: 'Too many attempts, try again in a minute' } }));
   }
   app.use(express.json({ limit: '10mb' }));

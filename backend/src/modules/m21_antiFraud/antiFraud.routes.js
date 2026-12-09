@@ -150,9 +150,9 @@ router.get('/audit-log', async (req, res) => {
   const { entity_id, action } = req.query;
   let q = `SELECT al.*, u.name as actor_name, u.role as actor_role_name
    FROM audit_log al
-   LEFT JOIN users u ON u.id = al.actor_id
-   WHERE 1=1`;
-  const params = [];
+   JOIN users u ON u.id = al.actor_id
+   WHERE u.org_id = $1`;
+  const params = [req.user.org_id];
   if (entity_id) { q += ` AND al.entity_id=$${params.length+1}`; params.push(entity_id); }
   if (action) { q += ` AND al.action=$${params.length+1}`; params.push(action); }
   q += ` ORDER BY al.created_at DESC LIMIT 500`;

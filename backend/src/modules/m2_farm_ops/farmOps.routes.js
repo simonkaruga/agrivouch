@@ -3,7 +3,7 @@ import { body } from 'express-validator';
 import pool from '../../db/pool.js';
 import { appendEvent, withTransaction } from '../../ledger/ledger.js';
 import { can } from '../../auth/permissions.js';
-import { owns } from '../../lib/tenancy.js';
+import { owns, requireOwned, HttpError } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -180,50 +180,65 @@ router.post('/harvests',
   }
 );
 
-// Offline sync — bulk upsert from mobile
+// Offline sync — idempotent bulk insert from field devices. The client-generated record id is
+// also the ledger event id, so a replayed batch neither duplicates rows nor ledger events.
+const SYNC_KINDS = {
+  applications: {
+    table: 'application_records', type: 'spray.recorded', entity: 'application',
+    insert: `INSERT INTO application_records
+       (id, crop_cycle_id, input_id, applied_by, applied_at, rate_per_ha, unit, reason, geo_lat, geo_lng, photo_url, synced_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW()) ON CONFLICT (id) DO NOTHING RETURNING *`,
+    params: (r, uid) => [r.id, r.crop_cycle_id, r.input_id, uid, r.applied_at, r.rate_per_ha, r.unit, r.reason, r.geo_lat, r.geo_lng, r.photo_url],
+    payload: (r) => ({ crop_cycle_id: r.crop_cycle_id, input_id: r.input_id, applied_at: r.applied_at, rate_per_ha: r.rate_per_ha, unit: r.unit, reason: r.reason, photo_url: r.photo_url }),
+  },
+  harvests: {
+    table: 'harvest_records', type: 'harvest.recorded', entity: 'harvest',
+    insert: `INSERT INTO harvest_records
+       (id, crop_cycle_id, harvested_by, harvested_at, quantity_kg, grade, geo_lat, geo_lng, photo_url, synced_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW()) ON CONFLICT (id) DO NOTHING RETURNING *`,
+    params: (r, uid) => [r.id, r.crop_cycle_id, uid, r.harvested_at, r.quantity_kg, r.grade, r.geo_lat, r.geo_lng, r.photo_url],
+    payload: (r) => ({ crop_cycle_id: r.crop_cycle_id, harvested_at: r.harvested_at, quantity_kg: r.quantity_kg, grade: r.grade, photo_url: r.photo_url }),
+  },
+};
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function syncOne(kind, r, req) {
+  if (!r || !UUID_RE.test(String(r.id))) throw new HttpError(400, 'Each record needs a valid id');
+  if (!UUID_RE.test(String(r.crop_cycle_id))) throw new HttpError(400, 'Invalid crop_cycle_id');
+  return withTransaction(async (client) => {
+    await requireOwned('cycle', r.crop_cycle_id, req.user.org_id, client);
+    const { rows } = await client.query(kind.insert, kind.params(r, req.user.id));
+    if (!rows[0]) {
+      // Replay: accept only if the existing row is the same record in this org.
+      const { rows: [existing] } = await client.query(`SELECT * FROM ${kind.table} WHERE id=$1`, [r.id]);
+      if (!existing || existing.crop_cycle_id !== r.crop_cycle_id) throw new HttpError(409, 'Record id already in use');
+      return { row: existing, replay: true };
+    }
+    await appendEvent(client, { id: r.id, orgId: req.user.org_id, type: kind.type, entity: kind.entity, entityId: r.id,
+      payload: kind.payload(r), actorId: req.user.id, lat: r.geo_lat, lng: r.geo_lng,
+      deviceId: req.get('x-device-id'), capturedAt: r.captured_at });
+    return { row: rows[0], replay: false };
+  });
+}
+
 router.post('/sync',
-  authorize('field_officer','exporter_manager'),
+  can('farmops.write'),
   async (req, res) => {
-    const { applications = [], harvests = [] } = req.body;
     const results = { applications: [], harvests: [], errors: [] };
-
-    for (const app of applications) {
-      try {
-        const { rows } = await pool.query(
-          `INSERT INTO application_records
-             (id, crop_cycle_id, input_id, applied_by, applied_at, rate_per_ha, unit,
-              reason, geo_lat, geo_lng, photo_url, synced_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW())
-           ON CONFLICT (id) DO UPDATE SET synced_at=NOW()
-           RETURNING *`,
-          [app.id, app.crop_cycle_id, app.input_id, req.user.id, app.applied_at,
-           app.rate_per_ha, app.unit, app.reason, app.geo_lat, app.geo_lng, app.photo_url]
-        );
-        const check = await runComplianceCheck(rows[0].id);
-        results.applications.push({ ...rows[0], compliance: check });
-      } catch (e) {
-        results.errors.push({ id: app.id, error: e.message });
+    for (const [key, kind] of Object.entries(SYNC_KINDS)) {
+      const items = Array.isArray(req.body[key]) ? req.body[key] : [];
+      for (const r of items) {
+        try {
+          const { row } = await syncOne(kind, r, req);
+          if (key === 'applications') row.compliance = await runComplianceCheck(row.id);
+          results[key].push(row);
+        } catch (e) {
+          const known = e.expose || (e.status && e.status < 500);
+          if (!known) req.log?.error?.(e);
+          results.errors.push({ id: r?.id, error: known ? e.message : 'Could not sync record' });
+        }
       }
     }
-
-    for (const h of harvests) {
-      try {
-        const { rows } = await pool.query(
-          `INSERT INTO harvest_records
-             (id, crop_cycle_id, harvested_by, harvested_at, quantity_kg, grade,
-              geo_lat, geo_lng, photo_url, synced_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
-           ON CONFLICT (id) DO UPDATE SET synced_at=NOW()
-           RETURNING *`,
-          [h.id, h.crop_cycle_id, req.user.id, h.harvested_at, h.quantity_kg,
-           h.grade, h.geo_lat, h.geo_lng, h.photo_url]
-        );
-        results.harvests.push(rows[0]);
-      } catch (e) {
-        results.errors.push({ id: h.id, error: e.message });
-      }
-    }
-
     res.json(results);
   }
 );

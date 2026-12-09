@@ -75,8 +75,11 @@ r.post('/conversations/:id/message', owns('conversation', 'id'), body('text').is
 r.get('/pest-ids', async (req, res) => {
   const { rows } = await pool.query(
     `SELECT pi.*, f.name AS farmer_name FROM pest_identifications pi
+     JOIN farms fm ON fm.id = pi.farm_id
      LEFT JOIN farmers f ON f.id = pi.farmer_id
-     ORDER BY pi.created_at DESC LIMIT 50`
+     WHERE fm.org_id = $1
+     ORDER BY pi.created_at DESC LIMIT 50`,
+    [req.user.org_id]
   );
   res.json(rows);
 });

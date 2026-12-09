@@ -42,6 +42,8 @@ test('refresh token reuse revokes family', async () => {
   const u = await loginAs('admin');
   const { body } = await login(u.email, u.password);
   const first = await request().post('/api/auth/refresh').send({ refreshToken: body.refreshToken });
+  // Move the rotation outside the 30s two-tab grace window: this is now a genuine replay.
+  await pool.query(`UPDATE refresh_tokens SET revoked_at = NOW() - interval '1 minute' WHERE revoked_reason='rotated'`);
   const reuse = await request().post('/api/auth/refresh').send({ refreshToken: body.refreshToken });
   assert.equal(reuse.status, 401);
   const after = await request().post('/api/auth/refresh').send({ refreshToken: first.body.refreshToken });
