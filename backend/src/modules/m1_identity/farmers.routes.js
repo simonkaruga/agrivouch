@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { can } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
@@ -40,7 +41,7 @@ router.get('/:id', owns('farmer', 'id'), async (req, res) => {
 
 // POST /api/farmers
 router.post('/',
-  authorize('admin','exporter_manager','field_officer'),
+  can('registry.write'),
   body('name').notEmpty(),
   body('phone').optional().isMobilePhone(),
   body('language').optional().isIn(['en','sw']),
@@ -59,7 +60,7 @@ router.post('/',
 
 // PUT /api/farmers/:id
 router.put('/:id', owns('farmer', 'id'),
-  authorize('admin','exporter_manager','field_officer'),
+  can('registry.write'),
   auditLog('update', 'farmer'),
   async (req, res) => {
     const { name, phone, national_id, language, location_name } = req.body;
@@ -77,7 +78,7 @@ router.put('/:id', owns('farmer', 'id'),
 
 // POST /api/farmers/:id/consent
 router.post('/:id/consent', owns('farmer', 'id'),
-  authorize('admin','exporter_manager','field_officer'),
+  can('registry.write'),
   body('scope').notEmpty(),
   validate,
   auditLog('grant_consent', 'consent'),

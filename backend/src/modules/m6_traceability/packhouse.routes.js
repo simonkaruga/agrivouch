@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { body } from 'express-validator';
 import { v4 as uuidv4 } from 'uuid';
 import pool from '../../db/pool.js';
+import { can } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
@@ -14,7 +15,7 @@ router.use(authenticate);
 
 // POST /api/packhouse/intake
 router.post('/intake',
-  authorize('admin','exporter_manager','packhouse','compliance_manager'),
+  can('packhouse.write'),
   body('lot_id').isUUID(),
   body('gross_weight_kg').isNumeric(),
   validate,
@@ -98,7 +99,7 @@ router.get('/intake/:lotId', owns('lot', 'lotId'), async (req, res) => {
 
 // POST /api/packhouse/receipts
 router.post('/receipts',
-  authorize('admin','exporter_manager','packhouse'),
+  can('packhouse.write'),
   body('farmer_id').isUUID(),
   body('delivered_at').isISO8601(),
   body('quantity_kg').isNumeric(),
@@ -164,7 +165,7 @@ router.patch('/receipts/:id/payment', owns('receipt', 'id'),
 
 // POST /api/packhouse/eudr-check/:plotId
 router.post('/eudr-check/:plotId', owns('plot', 'plotId'),
-  authorize('admin','exporter_manager','compliance_manager'),
+  can('compliance.manage'),
   async (req, res) => {
     // Get plot and its crop cycles
     const { rows: plotRows } = await pool.query(

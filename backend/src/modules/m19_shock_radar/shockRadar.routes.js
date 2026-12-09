@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import pool from '../../db/pool.js';
+import { can } from '../../auth/permissions.js';
 import { authenticate } from '../../middleware/auth.js';
 
 const r = Router();
@@ -16,7 +17,7 @@ r.get('/', async (req, res) => {
 });
 
 // Create shock event
-r.post('/', async (req, res) => {
+r.post('/', can('reference.write'), async (req, res) => {
   const { event_type, title, description, affected_crops, affected_markets, severity, source, effective_from, effective_to } = req.body;
   const { rows } = await pool.query(
     `INSERT INTO shock_events (event_type, title, description, affected_crops, affected_markets, severity, source, effective_from, effective_to)
@@ -30,7 +31,7 @@ r.post('/', async (req, res) => {
 });
 
 // Update status
-r.patch('/:id/status', async (req, res) => {
+r.patch('/:id/status', can('reference.write'), async (req, res) => {
   const { status } = req.body;
   const { rows } = await pool.query(
     `UPDATE shock_events SET status=$1 WHERE id=$2 RETURNING *`,

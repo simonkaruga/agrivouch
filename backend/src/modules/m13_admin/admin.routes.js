@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { body } from 'express-validator';
 import bcrypt from 'bcryptjs';
 import pool from '../../db/pool.js';
+import { ROLES } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
@@ -26,7 +27,7 @@ router.post('/users',
   body('name').notEmpty(),
   body('email').isEmail(),
   body('password').isLength({ min: 8 }),
-  body('role').isIn(['admin','exporter_manager','compliance_manager','field_officer','packhouse','auditor','buyer']),
+  body('role').isIn(ROLES),
   validate,
   async (req, res) => {
     const { name, email, phone, password, role } = req.body;

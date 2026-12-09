@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import pool from '../../db/pool.js';
+import { can } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate } from '../../middleware/auth.js';
 
@@ -78,7 +79,7 @@ r.get('/prices', async (req, res) => {
   res.json(rows);
 });
 
-r.post('/prices', async (req, res) => {
+r.post('/prices', can('reference.write'), async (req, res) => {
   const { crop, market, price_usd, recorded_at, source } = req.body;
   const { rows } = await pool.query(
     `INSERT INTO price_indices (crop, market, price_usd, recorded_at, source) VALUES ($1,$2,$3,$4,$5) RETURNING *`,

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { can } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
@@ -45,7 +46,7 @@ router.get('/cycles/:id', owns('cycle', 'id'), async (req, res) => {
 });
 
 router.post('/cycles',
-  authorize('admin','exporter_manager','field_officer'),
+  can('farmops.write'),
   body('plot_id').isUUID(),
   body('crop').notEmpty(),
   body('destination').notEmpty(),
@@ -107,7 +108,7 @@ router.get('/applications', async (req, res) => {
 });
 
 router.post('/applications',
-  authorize('admin','exporter_manager','field_officer'),
+  can('farmops.write'),
   body('crop_cycle_id').isUUID(),
   body('applied_at').isISO8601(),
   validate,

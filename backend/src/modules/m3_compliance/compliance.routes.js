@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { can } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
@@ -28,7 +29,7 @@ router.get('/rule-packs/:id', async (req, res) => {
 
 // POST /api/compliance/rule-packs — admin only
 router.post('/rule-packs',
-  authorize('admin'),
+  can('reference.write'),
   body('crop').notEmpty(),
   body('destination').notEmpty(),
   body('version').notEmpty(),
@@ -48,7 +49,7 @@ router.post('/rule-packs',
 
 // POST /api/compliance/rule-packs/:id/overlay — add/update a country overlay
 router.post('/rule-packs/:id/overlay',
-  authorize('admin'),
+  can('reference.write'),
   async (req, res) => {
     const { country_code, suspended_substances, notes } = req.body;
     if (!country_code || !Array.isArray(suspended_substances)) {
@@ -71,7 +72,7 @@ router.post('/rule-packs/:id/overlay',
 
 // DELETE /api/compliance/rule-packs/:id/overlay/:country_code
 router.delete('/rule-packs/:id/overlay/:country_code',
-  authorize('admin'),
+  can('reference.write'),
   async (req, res) => {
     const { rows: existing } = await pool.query(`SELECT rules FROM rule_packs WHERE id=$1`, [req.params.id]);
     if (!existing[0]) return res.status(404).json({ error: 'Rule pack not found' });
@@ -107,7 +108,7 @@ router.get('/checks', async (req, res) => {
 
 // POST /api/compliance/check/:applicationId — re-run check
 router.post('/check/:applicationId', owns('application', 'applicationId'),
-  authorize('admin','exporter_manager','compliance_manager'),
+  can('compliance.manage'),
   async (req, res) => {
     const check = await runComplianceCheck(req.params.applicationId);
     if (!check) return res.status(404).json({ error: 'Application record not found' });

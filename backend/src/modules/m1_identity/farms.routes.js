@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { can } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
@@ -48,7 +49,7 @@ router.get('/:id', owns('farm', 'id'), async (req, res) => {
 
 // POST /api/farms
 router.post('/',
-  authorize('admin','exporter_manager','field_officer'),
+  can('registry.write'),
   body('farmer_id').isUUID(),
   body('name').notEmpty(),
   validate,
@@ -80,7 +81,7 @@ router.get('/:farmId/plots', owns('farm', 'farmId'), async (req, res) => {
 
 // POST /api/farms/:farmId/plots
 router.post('/:farmId/plots', owns('farm', 'farmId'),
-  authorize('admin','exporter_manager','field_officer'),
+  can('registry.write'),
   body('name').notEmpty(),
   validate,
   auditLog('create', 'plot'),

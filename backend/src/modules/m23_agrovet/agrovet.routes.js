@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import pool from '../../db/pool.js';
+import { can } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate } from '../../middleware/auth.js';
 
@@ -20,7 +21,7 @@ r.get('/products', async (req, res) => {
   res.json(rows);
 });
 
-r.post('/products', async (req, res) => {
+r.post('/products', can('reference.write'), async (req, res) => {
   const { supplier_name, trade_name, active_ingredient, category, pcpb_reg_no, price_kes, unit, county } = req.body;
   const { rows } = await pool.query(
     `INSERT INTO agrovet_products (supplier_name, trade_name, active_ingredient, category, pcpb_reg_no, price_kes, unit, county)
@@ -30,7 +31,7 @@ r.post('/products', async (req, res) => {
   res.status(201).json(rows[0]);
 });
 
-r.patch('/products/:id', async (req, res) => {
+r.patch('/products/:id', can('reference.write'), async (req, res) => {
   const { price_kes, in_stock } = req.body;
   const { rows } = await pool.query(
     `UPDATE agrovet_products SET price_kes=COALESCE($1,price_kes), in_stock=COALESCE($2,in_stock)
