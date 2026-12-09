@@ -1,5 +1,7 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import pool from './db/pool.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -38,7 +40,15 @@ export function createApp() {
   const app = express();
 
   app.use(pinoHttp({ enabled: process.env.NODE_ENV !== 'test' }));
-  app.use(cors());
+  app.set('trust proxy', 1);
+  app.use(helmet());
+  const origins = (process.env.CORS_ORIGINS || 'http://localhost:3000,http://localhost:5173').split(',').map(s => s.trim());
+  app.use(cors({ origin: origins, credentials: true }));
+  const limitAuth = process.env.NODE_ENV !== 'test' || process.env.RATE_LIMIT_TEST === '1';
+  if (limitAuth) {
+    app.use('/api/auth', rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false,
+      message: { error: 'Too many attempts, try again in a minute' } }));
+  }
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));
 

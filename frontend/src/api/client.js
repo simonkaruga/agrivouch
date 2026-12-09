@@ -8,12 +8,42 @@ api.interceptors.request.use(cfg => {
   return cfg
 })
 
+let refreshing = null
+
+// One refresh shared by every request that hits a 401 at the same time.
+export function refreshSession() {
+  refreshing ||= (async () => {
+    const refreshToken = localStorage.getItem('refreshToken')
+    if (!refreshToken) throw new Error('No refresh token')
+    const { data } = await axios.post('/api/auth/refresh', { refreshToken })
+    localStorage.setItem('token', data.token)
+    localStorage.setItem('refreshToken', data.refreshToken)
+    return data.token
+  })().finally(() => { refreshing = null })
+  return refreshing
+}
+
+function endSession() {
+  localStorage.removeItem('token')
+  localStorage.removeItem('refreshToken')
+  localStorage.removeItem('user')
+  if (window.location.pathname !== '/login') window.location.href = '/login'
+}
+
 api.interceptors.response.use(
   r => r,
-  err => {
-    if (err.response?.status === 401) {
-      localStorage.removeItem('token')
-      window.location.href = '/login'
+  async err => {
+    const original = err.config
+    const isAuthCall = original?.url?.startsWith('/auth/')
+    if (err.response?.status === 401 && original && !original._retried && !isAuthCall) {
+      original._retried = true
+      try {
+        const token = await refreshSession()
+        original.headers.Authorization = `Bearer ${token}`
+        return api(original)
+      } catch {
+        endSession()
+      }
     }
     return Promise.reject(err)
   }

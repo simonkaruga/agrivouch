@@ -1,5 +1,10 @@
 import pool from '../db/pool.js';
 
+const SECRET_FIELDS = new Set(['password', 'pin', 'national_id', 'refreshToken', 'token']);
+const redact = (body) => body && typeof body === 'object'
+  ? Object.fromEntries(Object.entries(body).map(([k, v]) => [k, SECRET_FIELDS.has(k) ? '[REDACTED]' : v]))
+  : body;
+
 export function auditLog(action, entity) {
   return async (req, res, next) => {
     const originalJson = res.json.bind(res);
@@ -15,7 +20,7 @@ export function auditLog(action, entity) {
               action,
               entity,
               body?.id ?? req.params?.id ?? null,
-              JSON.stringify(req.body),
+              JSON.stringify(redact(req.body)),
               req.ip,
             ]
           );
