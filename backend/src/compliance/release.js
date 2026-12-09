@@ -1,7 +1,7 @@
 // Vouched Release: a pure, explainable RELEASE / TEST_FIRST / HOLD decision for a lot (or a
 // consignment at the shipping stage). No database, no clock beyond the `now` option.
 import { evaluateSpray, farmDay } from './evaluateSpray.js';
-import { normaliseAi } from './normalise.js';
+import { normaliseAi, splitAi } from './normalise.js';
 import { capKg } from './yieldCaps.js';
 
 /** Score weights (sum 100). spray: worst spray verdict; lab: residue tests; intake: packhouse QC;
@@ -45,7 +45,7 @@ export function evaluateRelease(facts, { stage = 'packing', documents = null } =
     if (!after.length) continue; // sprayed after every harvest in this lot: does not affect it
     const v = evaluateSpray({ activeIngredient: s.active_ingredient, crop: lot.crop, destination: facts.destination ?? lot.destination,
       destinationCountry: facts.destinationCountry, appliedAt: s.applied_at, plannedHarvestAt: after[0], pack,
-      pcpb: pcpbByAi[normaliseAi(s.active_ingredient)] ?? [] });
+      pcpb: splitAi(s.active_ingredient).flatMap((ai) => pcpbByAi[ai] ?? []) });
     sprayVerdicts.push({ application_id: s.application_id, active_ingredient: normaliseAi(s.active_ingredient), verdict: v.verdict,
       codes: v.reasons.filter((r) => r.severity !== 'info').map((r) => r.code), harvest_day: after[0] });
     if (v.verdict === 'red') {
@@ -91,7 +91,8 @@ export function evaluateRelease(facts, { stage = 'packing', documents = null } =
 
   let decision = 'RELEASE';
   if (blockers.length) decision = 'HOLD';
-  else if (score < 80 || (worst === 'amber' && !labPassed)) decision = 'TEST_FIRST';
+  // No spray records and no passed lab test means nothing vouches for this lot's residues: test it first.
+  else if (score < 80 || (worst === 'amber' && !labPassed) || (!sprays.length && !labPassed)) decision = 'TEST_FIRST';
 
   return { decision, score, components, blockers, sprays: sprayVerdicts, rulePackVersion: pack?.version ?? null, verified: pack?.verification_status === 'verified' };
 }

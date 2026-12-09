@@ -9,3 +9,13 @@ export function normaliseAi(name) {
 }
 
 export const normaliseCrop = (c) => String(c ?? '').toLowerCase().trim().replace(/[\s-]+/g, '_');
+
+// Combination products ("Chlorpyrifos + Cypermethrin", "Thiamethoxam/Lambda-cyhalothrin 247SC") are judged
+// part by part. Separators: + & ; "and", a comma before a name (not a decimal comma), and a slash between
+// names (after concentrations such as "500 g/l" have been stripped from each part).
+const MIX_SEP = /\s*(?:\+|&|;|,(?=\s*[a-zλ])|\band\b)\s*/;
+export function splitAi(name) {
+  const parts = String(name ?? '').toLowerCase().split(MIX_SEP)
+    .map(normaliseAi).flatMap((p) => p.split('/')).map((p) => p.replace(/^-+|-+$/g, '')).filter(Boolean);
+  return [...new Set(parts)];
+}

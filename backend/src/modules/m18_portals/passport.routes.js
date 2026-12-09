@@ -4,7 +4,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import pool from '../../db/pool.js';
-import { verifyChain } from '../../ledger/ledger.js';
+import { verifiedChain } from '../../ledger/verifyCache.js';
 
 const router = Router();
 if (process.env.NODE_ENV !== 'test' || process.env.RATE_LIMIT_TEST === '1') {
@@ -32,7 +32,7 @@ router.get('/v/:code', async (req, res) => {
      WHERE lh.lot_id=$1 ORDER BY fm.id`, [lot.id, lot.org_id]);
   const { rows: [{ n }] } = await pool.query(
     `SELECT count(*)::int n FROM events WHERE org_id=$1 AND entity='lot' AND entity_id=$2`, [lot.org_id, lot.id]);
-  const chain = await verifyChain(lot.org_id);
+  const chain = await verifiedChain(lot.org_id);
 
   res.set('Cache-Control', 'public, max-age=60');
   res.json({

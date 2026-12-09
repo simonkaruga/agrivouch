@@ -1,7 +1,7 @@
 import pool from '../../db/pool.js';
 import { appendEvent, withTransaction } from '../../ledger/ledger.js';
 import { evaluateSpray, farmDay } from '../../compliance/evaluateSpray.js';
-import { normaliseAi } from '../../compliance/normalise.js';
+import { splitAi } from '../../compliance/normalise.js';
 
 const STATUS = { red: 'fail', amber: 'warn', green: 'pass' };
 const SCORE = { red: 0, amber: 60, green: 100 };
@@ -18,11 +18,11 @@ export async function findActivePack(crop, destination, onDate = farmDay(new Dat
   return rows[0] ?? null;
 }
 
-/** PCPB register rows for one active ingredient (stored normalised by the importer). */
+/** PCPB register rows for an active ingredient, or each part of a mixture (stored normalised by the importer). */
 export async function pcpbFor(activeIngredient, db = pool) {
   const { rows } = await db.query(
-    `SELECT active_ingredient, crop, registered, reg_no, imported_at FROM pcpb_registrations WHERE active_ingredient=$1`,
-    [normaliseAi(activeIngredient)]
+    `SELECT active_ingredient, crop, registered, reg_no, imported_at FROM pcpb_registrations WHERE active_ingredient = ANY($1::text[])`,
+    [splitAi(activeIngredient)]
   );
   return rows;
 }

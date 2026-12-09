@@ -1,7 +1,7 @@
 // Precision rejection forensics: given a lot and the residue that was detected, rank the spray records
 // in its lineage most likely to have caused it. Pure: works on LotFacts from gatherLot().
 import { farmDay } from './evaluateSpray.js';
-import { normaliseAi } from './normalise.js';
+import { normaliseAi, splitAi } from './normalise.js';
 
 const DAY = 86_400_000;
 const dayNum = (d) => Date.parse(`${d}T00:00:00Z`) / DAY;
@@ -17,7 +17,7 @@ export function rankSuspects({ lotFacts, activeIngredient, detectedMgKg = null }
   const phi = sub?.phi_days ?? null;
   const suspects = [];
   for (const s of lotFacts.sprays || []) {
-    if (normaliseAi(s.active_ingredient) !== ai) continue;
+    if (!splitAi(s.active_ingredient).includes(ai)) continue; // a mixture matches if any part matches
     const sprayDay = farmDay(s.applied_at);
     const next = (lotFacts.harvests || []).filter((h) => h.crop_cycle_id === s.crop_cycle_id && farmDay(h.harvested_at) >= sprayDay)
       .sort((a, b) => farmDay(a.harvested_at).localeCompare(farmDay(b.harvested_at)))[0];

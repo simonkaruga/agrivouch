@@ -166,6 +166,15 @@ describe('release API', () => {
     assert.equal(other.status, 404);
   });
 
+  test('a remaining public_profile consent does not count as consent to use records', async () => {
+    await pool.query(`UPDATE consents SET is_active=false WHERE farmer_id=$1`, [B.ids.farmer]);
+    await pool.query(`INSERT INTO consents (farmer_id, granted_to, scope) VALUES ($1,$2,'public_profile')`, [B.ids.farmer, B.orgId]);
+    const res = await request().get(`/api/traceability/lots/${B.ids.lot}/release`).set({ Authorization: `Bearer ${B.adminToken}` });
+    assert.equal(res.status, 200);
+    assert.ok(res.body.blockers.some((b) => b.code === 'consent_revoked'), JSON.stringify(res.body.blockers));
+    assert.notEqual(res.body.decision, 'RELEASE');
+  });
+
   test('POST release stores decision and ledger event', async () => {
     const res = await request().post(`/api/traceability/lots/${A.ids.lot}/release`).set(h);
     assert.equal(res.status, 201, JSON.stringify(res.body));

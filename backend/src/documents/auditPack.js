@@ -2,9 +2,11 @@
 // the underlying event history has not been rewritten (ledger verification and head hash).
 import pool from '../db/pool.js';
 import { verifyChain } from '../ledger/ledger.js';
+import { farmDay } from '../compliance/evaluateSpray.js';
 import { createDoc, header, section, para, table, footers, toBuffer } from './pdf.js';
 
-const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '—');
+/** Kenyan calendar day, as the compliance engine counts it. */
+export const day = (d) => farmDay(d) ?? '—';
 
 export async function buildAuditPackData({ orgId, farmId = null, from, to }, db = pool) {
   const { rows: [org] } = await db.query('SELECT id, name FROM organisations WHERE id=$1', [orgId]);

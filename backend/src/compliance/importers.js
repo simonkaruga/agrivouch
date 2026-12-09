@@ -1,7 +1,7 @@
 // CSV importers for rule packs (destination MRLs) and the PCPB register. All-or-nothing: any invalid
 // row rejects the whole file, listing 1-based line numbers (the header is line 1).
 import { parse } from 'csv-parse/sync';
-import { normaliseAi, normaliseCrop } from './normalise.js';
+import { normaliseAi, normaliseCrop, splitAi } from './normalise.js';
 
 export class ImportError extends Error {
   constructor(rows) {
@@ -42,6 +42,7 @@ export function parseMrlCsv(text) {
     const ai = normaliseAi(r.active_ingredient);
     const status = String(r.status || '').toLowerCase();
     if (!ai) problems.push('active_ingredient is required');
+    else if (splitAi(r.active_ingredient).length > 1) problems.push('active_ingredient must name one substance per row (mixtures are judged by their parts)');
     if (!STATUSES.has(status)) problems.push(`status must be approved, banned or not_approved (got "${r.status}")`);
     const mrl = r.mrl_mg_kg === '' ? null : num(r.mrl_mg_kg);
     if (status === 'approved' && (mrl === null || Number.isNaN(mrl))) problems.push('mrl_mg_kg must be a number for approved substances');

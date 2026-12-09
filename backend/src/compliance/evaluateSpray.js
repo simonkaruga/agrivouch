@@ -1,6 +1,6 @@
 // Deterministic pre-spray guardrail. Pure: no database, no clock. The engine never invents a limit:
 // every reason names the rule-pack (or register) source it came from and the date it took effect.
-import { normaliseAi, normaliseCrop } from './normalise.js';
+import { normaliseAi, normaliseCrop, splitAi } from './normalise.js';
 
 export const FARM_TZ = 'Africa/Nairobi';
 const RED = new Set(['banned', 'country_suspension', 'not_registered_kenya', 'phi_violation']);
@@ -60,7 +60,22 @@ function reason(code, ctx, source, effective_from) {
  * @returns {{verdict:'green'|'amber'|'red', reasons:object[], earliestSafeHarvest:string|null,
  *            rulePackId:string|null, rulePackVersion:string|null, verified:boolean}}
  */
-export function evaluateSpray({ activeIngredient, crop, destination, destinationCountry, appliedAt, plannedHarvestAt, pack, pcpb = [] }) {
+export function evaluateSpray(input) {
+  const parts = splitAi(input.activeIngredient);
+  if (parts.length <= 1) return evaluateOne(input);
+  // Mixture: every ingredient is judged on its own; the worst verdict wins and the safe harvest waits for the slowest part.
+  const results = parts.map((ai) => evaluateOne({ ...input, activeIngredient: ai }));
+  const rank = { green: 0, amber: 1, red: 2 };
+  const verdict = results.reduce((w, r) => (rank[r.verdict] > rank[w] ? r.verdict : w), 'green');
+  const seen = new Set();
+  const reasons = results.flatMap((r) => r.reasons).filter((r) => {
+    const k = `${r.code}|${r.message_en}`; if (seen.has(k)) return false; seen.add(k); return true;
+  });
+  const days = results.map((r) => r.earliestSafeHarvest).filter(Boolean).sort();
+  return { ...results[0], verdict, reasons, earliestSafeHarvest: days.at(-1) ?? null, ingredients: parts };
+}
+
+function evaluateOne({ activeIngredient, crop, destination, destinationCountry, appliedAt, plannedHarvestAt, pack, pcpb = [] }) {
   const ai = normaliseAi(activeIngredient);
   const cropKey = normaliseCrop(crop);
   const country = destinationCountry ? String(destinationCountry).toUpperCase() : null;

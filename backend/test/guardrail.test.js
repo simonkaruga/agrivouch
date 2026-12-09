@@ -105,3 +105,14 @@ test('agrovet product check uses v2 rules', async () => {
   assert.equal(res.body.colour, 'red');
   assert.equal(res.body.allowed, false);
 });
+
+test('guardrail refuses another org\'s or an unknown crop cycle with 404, never 500', async () => {
+  const B = await seedOrg(pool, { name: 'GR B', adminEmail: 'grb@test.local', password: 'Password1!' });
+  const cyc = await cycle();
+  const other = await request().post('/api/compliance/guardrail').set({ Authorization: `Bearer ${B.adminToken}` })
+    .send({ crop_cycle_id: cyc, active_ingredient: 'abamectin' });
+  assert.equal(other.status, 404);
+  const unknown = await request().post('/api/compliance/guardrail').set(h)
+    .send({ crop_cycle_id: '00000000-0000-4000-8000-000000000000', active_ingredient: 'abamectin' });
+  assert.equal(unknown.status, 404);
+});
