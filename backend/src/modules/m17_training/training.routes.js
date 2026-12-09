@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 
@@ -56,7 +57,7 @@ router.post('/progress',
 );
 
 // GET /api/training/progress/:farmerId
-router.get('/progress/:farmerId', async (req, res) => {
+router.get('/progress/:farmerId', owns('farmer', 'farmerId'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT tp.*, tl.title_en, tl.category, tl.channel
      FROM training_progress tp

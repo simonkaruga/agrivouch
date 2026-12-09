@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -25,7 +26,7 @@ router.get('/cycles', async (req, res) => {
   res.json(rows);
 });
 
-router.get('/cycles/:id', async (req, res) => {
+router.get('/cycles/:id', owns('cycle', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT cc.*, p.name as plot_name, fm.name as farm_name, f.name as farmer_name,
        (SELECT json_agg(ar ORDER BY ar.applied_at DESC)

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { runComplianceCheck } from './engine.js';
@@ -105,7 +106,7 @@ router.get('/checks', async (req, res) => {
 });
 
 // POST /api/compliance/check/:applicationId — re-run check
-router.post('/check/:applicationId',
+router.post('/check/:applicationId', owns('application', 'applicationId'),
   authorize('admin','exporter_manager','compliance_manager'),
   async (req, res) => {
     const check = await runComplianceCheck(req.params.applicationId);
@@ -131,7 +132,7 @@ router.get('/alerts', async (req, res) => {
 });
 
 // GET /api/compliance/vouch-score/farm/:farmId
-router.get('/vouch-score/farm/:farmId', async (req, res) => {
+router.get('/vouch-score/farm/:farmId', owns('farm', 'farmId'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT
        AVG(cc.vouch_score)::integer as avg_score,

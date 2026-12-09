@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -27,7 +28,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/farms/:id
-router.get('/:id', async (req, res) => {
+router.get('/:id', owns('farm', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT fm.*, f.name as farmer_name,
        json_agg(json_build_object(
@@ -66,7 +67,7 @@ router.post('/',
 // ─── Plots ───────────────────────────────────────────────────────────────────
 
 // GET /api/farms/:farmId/plots
-router.get('/:farmId/plots', async (req, res) => {
+router.get('/:farmId/plots', owns('farm', 'farmId'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT p.*
      FROM plots p
@@ -78,7 +79,7 @@ router.get('/:farmId/plots', async (req, res) => {
 });
 
 // POST /api/farms/:farmId/plots
-router.post('/:farmId/plots',
+router.post('/:farmId/plots', owns('farm', 'farmId'),
   authorize('admin','exporter_manager','field_officer'),
   body('name').notEmpty(),
   validate,

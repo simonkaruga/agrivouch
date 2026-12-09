@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { body } from 'express-validator';
 import bcrypt from 'bcryptjs';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 
@@ -41,7 +42,7 @@ router.post('/users',
 );
 
 // PATCH /api/admin/users/:id/deactivate
-router.patch('/users/:id/deactivate', async (req, res) => {
+router.patch('/users/:id/deactivate', owns('user', 'id'), async (req, res) => {
   await pool.query(
     `UPDATE users SET is_active=false WHERE id=$1 AND org_id=$2`,
     [req.params.id, req.user.org_id]

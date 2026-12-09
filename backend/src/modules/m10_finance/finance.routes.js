@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate } from '../../middleware/auth.js';
 
 const r = Router();
@@ -58,7 +59,7 @@ r.post('/', async (req, res) => {
 });
 
 // Update status (share / approve / decline)
-r.patch('/:id/status', async (req, res) => {
+r.patch('/:id/status', owns('financePackage', 'id'), async (req, res) => {
   const { status } = req.body;
   const { rows } = await pool.query(
     `UPDATE finance_packages SET status=$1 WHERE id=$2 AND org_id=$3 RETURNING *`,
@@ -69,7 +70,7 @@ r.patch('/:id/status', async (req, res) => {
 });
 
 // Farmer financial passport (public summary, consent-gated in production)
-r.get('/passport/:farmer_id', async (req, res) => {
+r.get('/passport/:farmer_id', owns('farmer', 'farmer_id'), async (req, res) => {
   const { farmer_id } = req.params;
   const [farmer, deliveries, compliance, training] = await Promise.all([
     pool.query(`SELECT name, phone, location_name FROM farmers WHERE id=$1`, [farmer_id]),
@@ -98,7 +99,7 @@ r.get('/passport/:farmer_id', async (req, res) => {
 });
 
 // Consent-gated package data export (for lenders)
-r.get('/:id/export', async (req, res) => {
+r.get('/:id/export', owns('financePackage', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT fp.*, f.name AS farmer_name, f.phone, f.location_name
      FROM finance_packages fp

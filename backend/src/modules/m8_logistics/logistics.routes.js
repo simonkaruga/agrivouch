@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate } from '../../middleware/auth.js';
 
 const r = Router();
@@ -28,7 +29,7 @@ r.post('/', async (req, res) => {
 });
 
 // Update shipment status
-r.patch('/:id/status', async (req, res) => {
+r.patch('/:id/status', owns('shipment', 'id'), async (req, res) => {
   const { status, delay_reason, actual_departure, actual_arrival } = req.body;
   const { rows } = await pool.query(
     `UPDATE shipments SET status=$1, delay_reason=$2, actual_departure=$3, actual_arrival=$4
@@ -40,7 +41,7 @@ r.patch('/:id/status', async (req, res) => {
 });
 
 // Cold chain readings for a shipment
-r.get('/:id/cold-chain', async (req, res) => {
+r.get('/:id/cold-chain', owns('shipment', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT * FROM cold_chain_readings WHERE shipment_id=$1 ORDER BY recorded_at DESC LIMIT 100`,
     [req.params.id]
@@ -49,7 +50,7 @@ r.get('/:id/cold-chain', async (req, res) => {
 });
 
 // Log cold chain reading
-r.post('/:id/cold-chain', async (req, res) => {
+r.post('/:id/cold-chain', owns('shipment', 'id'), async (req, res) => {
   const { sensor_id, temp_c, humidity_pct, lat, lng } = req.body;
   const { rows } = await pool.query(
     `INSERT INTO cold_chain_readings (shipment_id, sensor_id, temp_c, humidity_pct, lat, lng)

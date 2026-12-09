@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate } from '../../middleware/auth.js';
 
 const r = Router();
@@ -24,7 +25,7 @@ r.post('/contracts', async (req, res) => {
   res.status(201).json(rows[0]);
 });
 
-r.patch('/contracts/:id/status', async (req, res) => {
+r.patch('/contracts/:id/status', owns('contract', 'id'), async (req, res) => {
   const { status } = req.body;
   const { rows } = await pool.query(
     `UPDATE contracts SET status=$1 WHERE id=$2 AND org_id=$3 RETURNING *`,
@@ -55,7 +56,7 @@ r.post('/payments', async (req, res) => {
   res.status(201).json(rows[0]);
 });
 
-r.patch('/payments/:id/status', async (req, res) => {
+r.patch('/payments/:id/status', owns('payment', 'id'), async (req, res) => {
   const { status, mpesa_ref } = req.body;
   const paid_at = status === 'completed' ? new Date() : null;
   const { rows } = await pool.query(

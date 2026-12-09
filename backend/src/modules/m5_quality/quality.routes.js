@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -42,7 +43,7 @@ router.post('/samples',
 );
 
 // PATCH /api/quality/samples/:id/results — record lab results
-router.patch('/samples/:id/results',
+router.patch('/samples/:id/results', owns('sample', 'id'),
   authorize('admin', 'compliance_manager', 'exporter_manager'),
   body('results').isObject(),
   validate,

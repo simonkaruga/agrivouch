@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -26,7 +27,7 @@ router.get('/lots', async (req, res) => {
   res.json(rows);
 });
 
-router.get('/lots/:id', async (req, res) => {
+router.get('/lots/:id', owns('lot', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT l.*,
        json_agg(DISTINCT jsonb_build_object(
@@ -73,7 +74,7 @@ router.post('/lots',
 );
 
 // POST /api/traceability/lots/:id/harvests — link harvests to lot
-router.post('/lots/:id/harvests',
+router.post('/lots/:id/harvests', owns('lot', 'id'),
   authorize('admin','exporter_manager','packhouse'),
   body('harvest_ids').isArray({ min: 1 }),
   validate,
@@ -91,7 +92,7 @@ router.post('/lots/:id/harvests',
 );
 
 // PATCH /api/traceability/lots/:id/status
-router.patch('/lots/:id/status',
+router.patch('/lots/:id/status', owns('lot', 'id'),
   authorize('admin','exporter_manager','packhouse'),
   body('status').isIn(['open','packed','dispatched','delivered','rejected']),
   validate,
@@ -123,7 +124,7 @@ router.get('/consignments', async (req, res) => {
   res.json(rows);
 });
 
-router.get('/consignments/:id', async (req, res) => {
+router.get('/consignments/:id', owns('consignment', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT c.*,
        json_agg(DISTINCT jsonb_build_object(
@@ -159,7 +160,7 @@ router.post('/consignments',
 );
 
 // POST /api/traceability/consignments/:id/lots
-router.post('/consignments/:id/lots',
+router.post('/consignments/:id/lots', owns('consignment', 'id'),
   authorize('admin','exporter_manager'),
   body('lot_ids').isArray({ min: 1 }),
   validate,
@@ -175,7 +176,7 @@ router.post('/consignments/:id/lots',
 );
 
 // PATCH /api/traceability/consignments/:id/status
-router.patch('/consignments/:id/status',
+router.patch('/consignments/:id/status', owns('consignment', 'id'),
   authorize('admin','exporter_manager'),
   body('status').isIn(['preparing','documents_ready','cleared','in_transit','delivered','rejected']),
   validate,
@@ -191,7 +192,7 @@ router.patch('/consignments/:id/status',
 );
 
 // GET /api/traceability/recall/:lotCode — mock recall trace
-router.get('/recall/:lotCode', async (req, res) => {
+router.get('/recall/:lotCode', owns('lotCode', 'lotCode'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT l.lot_code, l.crop, l.destination, l.status, l.vouch_score,
        json_agg(DISTINCT jsonb_build_object(

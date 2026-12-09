@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate } from '../../middleware/auth.js';
 
 const r = Router();
@@ -24,7 +25,7 @@ r.post('/reports', async (req, res) => {
   res.status(201).json(rows[0]);
 });
 
-r.patch('/reports/:id/status', async (req, res) => {
+r.patch('/reports/:id/status', owns('esgReport', 'id'), async (req, res) => {
   const { status, verified_by } = req.body;
   const published_at = status === 'published' ? new Date() : null;
   const { rows } = await pool.query(

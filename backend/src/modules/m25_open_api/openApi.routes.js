@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createHash, randomBytes } from 'crypto';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate } from '../../middleware/auth.js';
 
 const r = Router();
@@ -76,7 +77,7 @@ r.post('/keys', async (req, res) => {
   res.status(201).json({ ...rows[0], key: raw, warning: 'Store this key securely — it will not be shown again.' });
 });
 
-r.delete('/keys/:id', async (req, res) => {
+r.delete('/keys/:id', owns('apiKey', 'id'), async (req, res) => {
   await pool.query(
     `UPDATE api_keys SET is_active=FALSE WHERE id=$1 AND org_id=$2`,
     [req.params.id, req.user.org_id]
@@ -84,7 +85,7 @@ r.delete('/keys/:id', async (req, res) => {
   res.json({ revoked: true });
 });
 
-r.get('/keys/:id/usage', authenticate, async (req, res) => {
+r.get('/keys/:id/usage', authenticate, owns('apiKey', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT endpoint, method, status, duration_ms, created_at
      FROM api_usage_log WHERE key_id=$1 ORDER BY created_at DESC LIMIT 100`,
@@ -168,7 +169,7 @@ r.get('/v1/esg-summary', apiKeyAuth, logUsage, requireScope('read'), async (req,
 });
 
 // ── Farmer data portability (JWT auth — farmer owns their data) ───────────
-r.get('/v1/my-data/:farmer_id', authenticate, async (req, res) => {
+r.get('/v1/my-data/:farmer_id', authenticate, owns('farmer', 'farmer_id'), async (req, res) => {
   const { farmer_id } = req.params;
   const [farmer, farms, applications, harvests, deliveries, training] = await Promise.all([
     pool.query(`SELECT id, name, phone, location_name, language, created_at FROM farmers WHERE id=$1`, [farmer_id]),

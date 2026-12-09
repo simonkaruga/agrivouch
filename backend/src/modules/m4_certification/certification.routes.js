@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -54,7 +55,7 @@ router.get('/assessments', async (req, res) => {
   res.json(rows);
 });
 
-router.get('/assessments/:id', async (req, res) => {
+router.get('/assessments/:id', owns('assessment', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT aa.*, ac.name as checklist_name, ac.standard, ac.items as checklist_items,
        fm.name as farm_name, u.name as assessor_name
@@ -86,7 +87,7 @@ router.post('/assessments',
   }
 );
 
-router.patch('/assessments/:id',
+router.patch('/assessments/:id', owns('assessment', 'id'),
   authorize('admin', 'compliance_manager', 'auditor'),
   auditLog('update', 'audit_assessment'),
   async (req, res) => {
@@ -141,7 +142,7 @@ router.post('/non-conformances',
   }
 );
 
-router.patch('/non-conformances/:id',
+router.patch('/non-conformances/:id', owns('nonConformance', 'id'),
   authorize('admin', 'compliance_manager', 'auditor'),
   auditLog('update', 'non_conformance'),
   async (req, res) => {

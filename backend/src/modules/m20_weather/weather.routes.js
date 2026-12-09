@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate } from '../../middleware/auth.js';
 
 const r = Router();
@@ -29,7 +30,7 @@ r.post('/alerts', async (req, res) => {
   res.status(201).json(rows[0]);
 });
 
-r.patch('/alerts/:id/status', async (req, res) => {
+r.patch('/alerts/:id/status', owns('weatherAlert', 'id'), async (req, res) => {
   const { status } = req.body;
   const { rows } = await pool.query(
     `UPDATE weather_alerts SET status=$1 WHERE id=$2 AND org_id=$3 RETURNING *`,

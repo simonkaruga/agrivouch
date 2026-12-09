@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 
 const router = Router();
 router.use(authenticate, authorize('admin', 'auditor', 'buyer', 'compliance_manager', 'exporter_manager'));
 
 // GET /api/portals/supplier/:orgId — supplier profile (consent-gated)
-router.get('/supplier/:orgId', async (req, res) => {
+router.get('/supplier/:orgId', owns('org', 'orgId'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT
        o.name as org_name, o.type, o.country,
@@ -30,7 +31,7 @@ router.get('/supplier/:orgId', async (req, res) => {
 });
 
 // GET /api/portals/consignment/:id — full consignment view for auditor/buyer
-router.get('/consignment/:id', async (req, res) => {
+router.get('/consignment/:id', owns('consignment', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT c.*,
        json_agg(DISTINCT jsonb_build_object(
@@ -53,7 +54,7 @@ router.get('/consignment/:id', async (req, res) => {
 });
 
 // GET /api/portals/farm/:id — farm compliance summary for auditor
-router.get('/farm/:id', async (req, res) => {
+router.get('/farm/:id', owns('farm', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT fm.*, f.name as farmer_name,
        AVG(cc.vouch_score)::integer as avg_vouch_score,

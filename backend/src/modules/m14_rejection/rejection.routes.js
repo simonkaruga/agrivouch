@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -23,7 +24,7 @@ router.get('/incidents', async (req, res) => {
   res.json(rows);
 });
 
-router.get('/incidents/:id', async (req, res) => {
+router.get('/incidents/:id', owns('incident', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT i.*, c.consignment_code, l.lot_code
      FROM incidents i
@@ -55,7 +56,7 @@ router.post('/incidents',
   }
 );
 
-router.patch('/incidents/:id',
+router.patch('/incidents/:id', owns('incident', 'id'),
   authorize('admin', 'exporter_manager', 'compliance_manager'),
   auditLog('update', 'incident'),
   async (req, res) => {

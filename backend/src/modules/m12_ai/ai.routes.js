@@ -1,5 +1,8 @@
 import { Router } from 'express';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
+import { body } from 'express-validator';
+import { validate } from '../../middleware/validate.js';
 import { authenticate } from '../../middleware/auth.js';
 
 const r = Router();
@@ -25,7 +28,7 @@ r.post('/conversations', async (req, res) => {
 });
 
 // Send a message — stub: echoes with a canned advisory response
-r.post('/conversations/:id/message', async (req, res) => {
+r.post('/conversations/:id/message', owns('conversation', 'id'), body('text').isString().trim().notEmpty(), body('language').optional().isIn(['en', 'sw']), validate, async (req, res) => {
   const { text, language } = req.body;
 
   // Retrieve context from rule packs for a basic advisory
@@ -98,7 +101,7 @@ r.post('/pest-ids', async (req, res) => {
 });
 
 // ── Lot rejection risk prediction ────────────────────────────────────────
-r.get('/risk/:lot_id', async (req, res) => {
+r.get('/risk/:lot_id', owns('lot', 'lot_id'), async (req, res) => {
   const { lot_id } = req.params;
   const [lot, checks, lab, incidents] = await Promise.all([
     pool.query(`SELECT * FROM lots WHERE id=$1`, [lot_id]),

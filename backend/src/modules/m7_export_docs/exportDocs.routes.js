@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -17,7 +18,7 @@ const REQUIRED_DOCS = {
 };
 
 // POST /api/export-docs/consignments/:id/initialise — create required doc checklist
-router.post('/consignments/:id/initialise',
+router.post('/consignments/:id/initialise', owns('consignment', 'id'),
   authorize('admin', 'exporter_manager', 'compliance_manager'),
   async (req, res) => {
     const { rows: conRows } = await pool.query(
@@ -53,7 +54,7 @@ router.post('/consignments/:id/initialise',
   }
 );
 
-router.get('/consignments/:id/documents', async (req, res) => {
+router.get('/consignments/:id/documents', owns('consignment', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT ed.*, c.consignment_code, c.destination
      FROM export_documents ed
@@ -79,7 +80,7 @@ router.get('/documents', async (req, res) => {
   res.json(rows);
 });
 
-router.patch('/documents/:id',
+router.patch('/documents/:id', owns('document', 'id'),
   authorize('admin', 'exporter_manager', 'compliance_manager'),
   auditLog('update', 'export_document'),
   async (req, res) => {
@@ -103,7 +104,7 @@ router.patch('/documents/:id',
 );
 
 // GET /api/export-docs/readiness/:consignmentId — export readiness check
-router.get('/readiness/:consignmentId', async (req, res) => {
+router.get('/readiness/:consignmentId', owns('consignment', 'consignmentId'), async (req, res) => {
   const { rows: docs } = await pool.query(
     `SELECT ed.*, c.destination FROM export_documents ed
      JOIN consignments c ON c.id = ed.consignment_id

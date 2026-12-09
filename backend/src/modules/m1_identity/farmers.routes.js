@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -22,7 +23,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/farmers/:id
-router.get('/:id', async (req, res) => {
+router.get('/:id', owns('farmer', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT f.*, json_agg(json_build_object(
        'id', fm.id, 'name', fm.name, 'village', fm.village, 'county', fm.county
@@ -57,7 +58,7 @@ router.post('/',
 );
 
 // PUT /api/farmers/:id
-router.put('/:id',
+router.put('/:id', owns('farmer', 'id'),
   authorize('admin','exporter_manager','field_officer'),
   auditLog('update', 'farmer'),
   async (req, res) => {
@@ -75,7 +76,7 @@ router.put('/:id',
 );
 
 // POST /api/farmers/:id/consent
-router.post('/:id/consent',
+router.post('/:id/consent', owns('farmer', 'id'),
   authorize('admin','exporter_manager','field_officer'),
   body('scope').notEmpty(),
   validate,
@@ -92,7 +93,7 @@ router.post('/:id/consent',
 );
 
 // DELETE /api/farmers/:id/consent/:consentId — revoke
-router.delete('/:id/consent/:consentId',
+router.delete('/:id/consent/:consentId', owns('farmer', 'id'), owns('consent', 'consentId'),
   auditLog('revoke_consent', 'consent'),
   async (req, res) => {
     await pool.query(

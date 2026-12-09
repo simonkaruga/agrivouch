@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { body } from 'express-validator';
 import { v4 as uuidv4 } from 'uuid';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -81,7 +82,7 @@ router.get('/intake', async (req, res) => {
 });
 
 // GET /api/packhouse/intake/:lotId — intake for a specific lot
-router.get('/intake/:lotId', async (req, res) => {
+router.get('/intake/:lotId', owns('lot', 'lotId'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT pi.*, l.lot_code, l.crop
      FROM packhouse_intake pi
@@ -144,7 +145,7 @@ router.get('/receipts', async (req, res) => {
 });
 
 // PATCH /api/packhouse/receipts/:id/payment
-router.patch('/receipts/:id/payment',
+router.patch('/receipts/:id/payment', owns('receipt', 'id'),
   authorize('admin','exporter_manager'),
   body('payment_status').isIn(['pending','paid','partial']),
   validate,
@@ -162,7 +163,7 @@ router.patch('/receipts/:id/payment',
 // ─── EUDR Plot Check ──────────────────────────────────────────────────────────
 
 // POST /api/packhouse/eudr-check/:plotId
-router.post('/eudr-check/:plotId',
+router.post('/eudr-check/:plotId', owns('plot', 'plotId'),
   authorize('admin','exporter_manager','compliance_manager'),
   async (req, res) => {
     // Get plot and its crop cycles

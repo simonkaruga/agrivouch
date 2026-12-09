@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import pool from '../../db/pool.js';
+import { owns } from '../../lib/tenancy.js';
 import { authenticate } from '../../middleware/auth.js';
 
 const r = Router();
@@ -27,7 +28,7 @@ r.post('/', async (req, res) => {
   res.status(201).json(rows[0]);
 });
 
-r.patch('/:id/status', async (req, res) => {
+r.patch('/:id/status', owns('plan', 'id'), async (req, res) => {
   const { status } = req.body;
   const { rows } = await pool.query(
     `UPDATE production_plans SET status=$1 WHERE id=$2 AND org_id=$3 RETURNING *`,
@@ -38,7 +39,7 @@ r.patch('/:id/status', async (req, res) => {
 });
 
 // ── Actuals ────────────────────────────────────────────────────────────────
-r.get('/:id/actuals', async (req, res) => {
+r.get('/:id/actuals', owns('plan', 'id'), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT * FROM plan_actuals WHERE plan_id=$1 ORDER BY recorded_at DESC`,
     [req.params.id]
@@ -46,7 +47,7 @@ r.get('/:id/actuals', async (req, res) => {
   res.json(rows);
 });
 
-r.post('/:id/actuals', async (req, res) => {
+r.post('/:id/actuals', owns('plan', 'id'), async (req, res) => {
   const { actual_area_ha, actual_yield_kg, notes } = req.body;
   const plan = await pool.query(`SELECT target_yield_kg FROM production_plans WHERE id=$1`, [req.params.id]);
   const target = plan.rows[0]?.target_yield_kg;
