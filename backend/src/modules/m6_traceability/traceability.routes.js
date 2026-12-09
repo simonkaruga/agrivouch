@@ -1,0 +1,234 @@
+import { Router } from 'express';
+import { body } from 'express-validator';
+import pool from '../../db/pool.js';
+import { authenticate, authorize } from '../../middleware/auth.js';
+import { validate } from '../../middleware/validate.js';
+import { auditLog } from '../../middleware/auditLog.js';
+import { calculateLotVouchScore } from '../m3_compliance/engine.js';
+
+const router = Router();
+router.use(authenticate);
+
+// ─── Lots ─────────────────────────────────────────────────────────────────────
+
+router.get('/lots', async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT l.*,
+       COUNT(lh.harvest_id) as harvest_count,
+       SUM(hr.quantity_kg) as total_kg
+     FROM lots l
+     LEFT JOIN lot_harvests lh ON lh.lot_id = l.id
+     LEFT JOIN harvest_records hr ON hr.id = lh.harvest_id
+     WHERE l.org_id=$1
+     GROUP BY l.id ORDER BY l.created_at DESC`,
+    [req.user.org_id]
+  );
+  res.json(rows);
+});
+
+router.get('/lots/:id', async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT l.*,
+       json_agg(DISTINCT jsonb_build_object(
+         'harvest_id', hr.id,
+         'harvested_at', hr.harvested_at,
+         'quantity_kg', hr.quantity_kg,
+         'grade', hr.grade,
+         'farmer_name', f.name,
+         'farm_name', fm.name,
+         'plot_name', p.name,
+         'crop', cyc.crop
+       )) FILTER (WHERE hr.id IS NOT NULL) as lineage
+     FROM lots l
+     LEFT JOIN lot_harvests lh ON lh.lot_id = l.id
+     LEFT JOIN harvest_records hr ON hr.id = lh.harvest_id
+     LEFT JOIN crop_cycles cyc ON cyc.id = hr.crop_cycle_id
+     LEFT JOIN plots p ON p.id = cyc.plot_id
+     LEFT JOIN farms fm ON fm.id = p.farm_id
+     LEFT JOIN farmers f ON f.id = fm.farmer_id
+     WHERE l.id=$1 AND l.org_id=$2
+     GROUP BY l.id`,
+    [req.params.id, req.user.org_id]
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+  res.json(rows[0]);
+});
+
+router.post('/lots',
+  authorize('admin','exporter_manager','packhouse'),
+  body('lot_code').notEmpty(),
+  body('crop').notEmpty(),
+  body('destination').notEmpty(),
+  validate,
+  auditLog('create', 'lot'),
+  async (req, res) => {
+    const { lot_code, crop, destination, quantity_kg } = req.body;
+    const { rows } = await pool.query(
+      `INSERT INTO lots (org_id, lot_code, crop, destination, quantity_kg)
+       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [req.user.org_id, lot_code, crop, destination, quantity_kg]
+    );
+    res.status(201).json(rows[0]);
+  }
+);
+
+// POST /api/traceability/lots/:id/harvests — link harvests to lot
+router.post('/lots/:id/harvests',
+  authorize('admin','exporter_manager','packhouse'),
+  body('harvest_ids').isArray({ min: 1 }),
+  validate,
+  async (req, res) => {
+    const { harvest_ids } = req.body;
+    for (const hid of harvest_ids) {
+      await pool.query(
+        `INSERT INTO lot_harvests (lot_id, harvest_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+        [req.params.id, hid]
+      );
+    }
+    const score = await calculateLotVouchScore(req.params.id);
+    res.json({ message: 'Harvests linked', vouch_score: score });
+  }
+);
+
+// PATCH /api/traceability/lots/:id/status
+router.patch('/lots/:id/status',
+  authorize('admin','exporter_manager','packhouse'),
+  body('status').isIn(['open','packed','dispatched','delivered','rejected']),
+  validate,
+  auditLog('update_status', 'lot'),
+  async (req, res) => {
+    const { rows } = await pool.query(
+      `UPDATE lots SET status=$1 WHERE id=$2 AND org_id=$3 RETURNING *`,
+      [req.body.status, req.params.id, req.user.org_id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+    res.json(rows[0]);
+  }
+);
+
+// ─── Consignments ─────────────────────────────────────────────────────────────
+
+router.get('/consignments', async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT c.*,
+       COUNT(cl.lot_id) as lot_count,
+       AVG(l.vouch_score)::integer as avg_vouch_score
+     FROM consignments c
+     LEFT JOIN consignment_lots cl ON cl.consignment_id = c.id
+     LEFT JOIN lots l ON l.id = cl.lot_id
+     WHERE c.org_id=$1
+     GROUP BY c.id ORDER BY c.created_at DESC`,
+    [req.user.org_id]
+  );
+  res.json(rows);
+});
+
+router.get('/consignments/:id', async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT c.*,
+       json_agg(DISTINCT jsonb_build_object(
+         'lot_id', l.id, 'lot_code', l.lot_code, 'crop', l.crop,
+         'quantity_kg', l.quantity_kg, 'status', l.status, 'vouch_score', l.vouch_score
+       )) FILTER (WHERE l.id IS NOT NULL) as lots
+     FROM consignments c
+     LEFT JOIN consignment_lots cl ON cl.consignment_id = c.id
+     LEFT JOIN lots l ON l.id = cl.lot_id
+     WHERE c.id=$1 AND c.org_id=$2
+     GROUP BY c.id`,
+    [req.params.id, req.user.org_id]
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+  res.json(rows[0]);
+});
+
+router.post('/consignments',
+  authorize('admin','exporter_manager'),
+  body('consignment_code').notEmpty(),
+  body('destination').notEmpty(),
+  validate,
+  auditLog('create', 'consignment'),
+  async (req, res) => {
+    const { consignment_code, destination, flight_ref, departure_at } = req.body;
+    const { rows } = await pool.query(
+      `INSERT INTO consignments (org_id, consignment_code, destination, flight_ref, departure_at)
+       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [req.user.org_id, consignment_code, destination, flight_ref, departure_at]
+    );
+    res.status(201).json(rows[0]);
+  }
+);
+
+// POST /api/traceability/consignments/:id/lots
+router.post('/consignments/:id/lots',
+  authorize('admin','exporter_manager'),
+  body('lot_ids').isArray({ min: 1 }),
+  validate,
+  async (req, res) => {
+    for (const lid of req.body.lot_ids) {
+      await pool.query(
+        `INSERT INTO consignment_lots (consignment_id, lot_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+        [req.params.id, lid]
+      );
+    }
+    res.json({ message: 'Lots linked to consignment' });
+  }
+);
+
+// PATCH /api/traceability/consignments/:id/status
+router.patch('/consignments/:id/status',
+  authorize('admin','exporter_manager'),
+  body('status').isIn(['preparing','documents_ready','cleared','in_transit','delivered','rejected']),
+  validate,
+  auditLog('update_status', 'consignment'),
+  async (req, res) => {
+    const { rows } = await pool.query(
+      `UPDATE consignments SET status=$1 WHERE id=$2 AND org_id=$3 RETURNING *`,
+      [req.body.status, req.params.id, req.user.org_id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+    res.json(rows[0]);
+  }
+);
+
+// GET /api/traceability/recall/:lotCode — mock recall trace
+router.get('/recall/:lotCode', async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT l.lot_code, l.crop, l.destination, l.status, l.vouch_score,
+       json_agg(DISTINCT jsonb_build_object(
+         'farmer_name', f.name,
+         'farmer_phone', f.phone,
+         'farm_name', fm.name,
+         'plot_name', p.name,
+         'county', fm.county,
+         'harvested_at', hr.harvested_at,
+         'quantity_kg', hr.quantity_kg,
+         'applications', (
+           SELECT json_agg(jsonb_build_object(
+             'applied_at', ar.applied_at,
+             'trade_name', ip.trade_name,
+             'active_ingredient', ip.active_ingredient,
+             'compliance_status', cc.status,
+             'vouch_score', cc.vouch_score
+           ))
+           FROM application_records ar
+           LEFT JOIN input_products ip ON ip.id = ar.input_id
+           LEFT JOIN compliance_checks cc ON cc.application_id = ar.id
+           WHERE ar.crop_cycle_id = cyc.id
+         )
+       )) as trace
+     FROM lots l
+     JOIN lot_harvests lh ON lh.lot_id = l.id
+     JOIN harvest_records hr ON hr.id = lh.harvest_id
+     JOIN crop_cycles cyc ON cyc.id = hr.crop_cycle_id
+     JOIN plots p ON p.id = cyc.plot_id
+     JOIN farms fm ON fm.id = p.farm_id
+     JOIN farmers f ON f.id = fm.farmer_id
+     WHERE l.lot_code=$1 AND l.org_id=$2
+     GROUP BY l.id`,
+    [req.params.lotCode, req.user.org_id]
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'Lot not found' });
+  res.json(rows[0]);
+});
+
+export default router;
