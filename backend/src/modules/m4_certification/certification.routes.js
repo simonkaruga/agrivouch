@@ -1,13 +1,46 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
-import { owns } from '../../lib/tenancy.js';
+import { query } from 'express-validator';
+import { createHash } from 'node:crypto';
+import { owns, requireOwned } from '../../lib/tenancy.js';
+import { can } from '../../auth/permissions.js';
+import { appendEvent, withTransaction } from '../../ledger/ledger.js';
+import { farmDay } from '../../compliance/evaluateSpray.js';
+import { buildAuditPackData, renderAuditPackPdf } from '../../documents/auditPack.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
 
 const router = Router();
 router.use(authenticate);
+
+// ─── Audit pack ───────────────────────────────────────────────────────────────
+// GET /api/certification/audit-pack?farm_id=&from=&to=&format=pdf|json
+router.get('/audit-pack',
+  can('ledger.verify'),
+  query('farm_id').optional().isUUID(),
+  query('from').optional().isISO8601({ strict: true }),
+  query('to').optional().isISO8601({ strict: true }),
+  query('format').optional().isIn(['pdf', 'json']),
+  validate,
+  async (req, res) => {
+    const today = farmDay(new Date());
+    const to = req.query.to?.slice(0, 10) ?? today;
+    const from = req.query.from?.slice(0, 10) ?? `${Number(to.slice(0, 4)) - 1}${to.slice(4)}`;
+    if (req.query.farm_id) await requireOwned('farm', req.query.farm_id, req.user.org_id);
+    const data = await buildAuditPackData({ orgId: req.user.org_id, farmId: req.query.farm_id ?? null, from, to });
+    if (req.query.format === 'json') return res.json(data);
+    const pdf = await renderAuditPackPdf(data);
+    const sha256 = createHash('sha256').update(pdf).digest('hex');
+    await withTransaction((client) => appendEvent(client, { orgId: req.user.org_id, type: 'document.audit_pack_generated', entity: 'document',
+      actorId: req.user.id, payload: { sha256, bytes: pdf.length, farm_id: req.query.farm_id ?? null, from, to, ledger_head: data.ledger.headHash } }));
+    const slug = data.org.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="audit-pack-${slug}-${from}-${to}.pdf"`,
+      'X-Document-SHA256': sha256, 'Access-Control-Expose-Headers': 'X-Document-SHA256, Content-Disposition' });
+    res.send(pdf);
+  }
+);
 
 // ─── Checklists ───────────────────────────────────────────────────────────────
 
