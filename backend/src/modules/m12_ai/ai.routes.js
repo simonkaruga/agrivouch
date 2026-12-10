@@ -4,6 +4,7 @@ import { owns } from '../../lib/tenancy.js';
 import { body } from 'express-validator';
 import { validate } from '../../middleware/validate.js';
 import { authenticate } from '../../middleware/auth.js';
+import { answer } from '../../assistant/fallback.js';
 
 const r = Router();
 r.use(authenticate);
@@ -31,28 +32,7 @@ r.post('/conversations', async (req, res) => {
 r.post('/conversations/:id/message', owns('conversation', 'id'), body('text').isString().trim().notEmpty(), body('language').optional().isIn(['en', 'sw']), validate, async (req, res) => {
   const { text, language } = req.body;
 
-  // Retrieve context from rule packs for a basic advisory
-  const { rows: packs } = await pool.query(
-    `SELECT rules FROM rule_packs WHERE effective_to IS NULL OR effective_to > CURRENT_DATE LIMIT 3`
-  );
-
-  // Simple keyword-based advisory (production would call an LLM)
-  let reply = language === 'sw'
-    ? 'Asante kwa swali lako. Tafadhali wasiliana na afisa wako wa shamba kwa ushauri zaidi.'
-    : 'Thank you for your question. Please consult your field officer for detailed advice.';
-
-  const lowerText = text.toLowerCase();
-  if (lowerText.includes('spray') || lowerText.includes('dawa')) {
-    reply = language === 'sw'
-      ? 'Hakikisha unatumia dawa zilizoidhinishwa na PCPB tu. Angalia PHI kabla ya kuvuna.'
-      : 'Only use PCPB-registered pesticides. Always observe the Pre-Harvest Interval (PHI) before harvesting.';
-  } else if (lowerText.includes('mrl') || lowerText.includes('residue')) {
-    reply = language === 'sw'
-      ? 'MRL ni kiwango cha juu cha mabaki ya dawa kinachokubalika. Fuata maelekezo ya dawa.'
-      : 'MRL is the Maximum Residue Level allowed. Follow label rates and PHI to stay compliant.';
-  } else if (lowerText.includes('eudr') || lowerText.includes('deforestation')) {
-    reply = 'EUDR requires proof that your farm plots are not on deforested land after Dec 2020. Ensure your plot boundaries are registered.';
-  }
+  const reply = answer(text, language);
 
   // Append message + reply to conversation
   const { rows } = await pool.query(

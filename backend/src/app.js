@@ -9,6 +9,7 @@ import { errorHandler } from './middleware/errorHandler.js';
 import authRoutes from './modules/m1_identity/auth.routes.js';
 import passportRoutes from './modules/m18_portals/passport.routes.js';
 import ussdRoutes from './modules/m18_portals/ussd.routes.js';
+import whatsappRoutes from './modules/m18_portals/whatsapp.routes.js';
 import farmerRoutes from './modules/m1_identity/farmers.routes.js';
 import farmRoutes from './modules/m1_identity/farms.routes.js';
 import farmOpsRoutes from './modules/m2_farm_ops/farmOps.routes.js';
@@ -52,6 +53,8 @@ export function createApp() {
     app.use(['/api/auth/login', '/api/auth/pin-login', '/api/auth/register'], rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false,
       message: { error: 'Too many attempts, try again in a minute' } }));
   }
+  // Signed webhooks need the raw body, so they are mounted before the JSON parser.
+  app.use('/api/channels/whatsapp', whatsappRoutes);
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));
   app.use(express.text({ type: ['text/csv', 'text/plain'], limit: '5mb' }));
