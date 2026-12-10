@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { track, notifyDeliveryReceipt } from '../../channels/notify.js';
 import { body } from 'express-validator';
 import { v4 as uuidv4 } from 'uuid';
 import pool from '../../db/pool.js';
@@ -155,6 +156,7 @@ router.post('/receipts',
         deviceId: req.get('x-device-id'), capturedAt: req.body.captured_at });
       return r;
     });
+    track(notifyDeliveryReceipt(receipt));
     res.status(201).json(receipt);
   }
 );
