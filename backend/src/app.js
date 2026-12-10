@@ -10,6 +10,7 @@ import authRoutes from './modules/m1_identity/auth.routes.js';
 import passportRoutes from './modules/m18_portals/passport.routes.js';
 import ussdRoutes from './modules/m18_portals/ussd.routes.js';
 import whatsappRoutes from './modules/m18_portals/whatsapp.routes.js';
+import photoRoutes from './modules/m2_farm_ops/photos.routes.js';
 import farmerRoutes from './modules/m1_identity/farmers.routes.js';
 import farmRoutes from './modules/m1_identity/farms.routes.js';
 import farmOpsRoutes from './modules/m2_farm_ops/farmOps.routes.js';
@@ -76,6 +77,7 @@ export function createApp() {
   app.use('/api/farmers', farmerRoutes);
   app.use('/api/farms', farmRoutes);
   app.use('/api/farm-ops', farmOpsRoutes);
+  app.use('/api/photos', photoRoutes);
   app.use('/api/compliance', complianceRoutes);
   app.use('/api/certification', certificationRoutes);
   app.use('/api/quality', qualityRoutes);

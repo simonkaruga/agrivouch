@@ -6,7 +6,7 @@ import pool from '../../db/pool.js';
 import { appendEvent, withTransaction } from '../../ledger/ledger.js';
 import { can } from '../../auth/permissions.js';
 import { owns, HttpError } from '../../lib/tenancy.js';
-import { capKg } from '../../compliance/yieldCaps.js';
+import { createReceipt, createIntake } from './packhouseOps.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
@@ -42,33 +42,8 @@ router.post('/intake',
       }
     }
 
-    const qc_status = rejected_kg && accepted_kg
-      ? (parseFloat(rejected_kg) === 0 ? 'accepted'
-        : parseFloat(accepted_kg) === 0 ? 'rejected'
-        : 'partially_accepted')
-      : 'pending';
-
-    const intake = await withTransaction(async (client) => {
-      const { rows } = await client.query(
-        `INSERT INTO packhouse_intake
-           (lot_id, org_id, received_by, received_at, gross_weight_kg, accepted_kg,
-            rejected_kg, rejection_reason, dry_matter_pct, defect_pct, grade, qc_status, notes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-        [lot_id, req.user.org_id, req.user.id,
-         received_at ?? new Date().toISOString(),
-         gross_weight_kg, accepted_kg, rejected_kg, rejection_reason,
-         dry_matter_pct, defect_pct, grade, qc_status, notes]
-      );
-      if (qc_status === 'accepted' || qc_status === 'partially_accepted') {
-        await client.query(`UPDATE lots SET status='packed' WHERE id=$1`, [lot_id]);
-      } else if (qc_status === 'rejected') {
-        await client.query(`UPDATE lots SET status='rejected' WHERE id=$1`, [lot_id]);
-      }
-      await appendEvent(client, { orgId: req.user.org_id, type: 'intake.recorded', entity: 'intake', entityId: rows[0].id,
-        payload: { lot_id, gross_weight_kg, accepted_kg, rejected_kg, rejection_reason, dry_matter_pct, defect_pct, grade, qc_status },
-        actorId: req.user.id });
-      return rows[0];
-    });
+    const ctx = { orgId: req.user.org_id, userId: req.user.id, deviceId: req.get('x-device-id') };
+    const { row: intake } = await withTransaction((client) => createIntake(client, { ...req.body, id: undefined }, ctx));
 
     res.status(201).json({ ...intake, warnings });
   }
@@ -114,48 +89,8 @@ router.post('/receipts',
   validate,
   auditLog('create', 'delivery_receipt'),
   async (req, res) => {
-    const { lot_id, farmer_id, crop_cycle_id, delivered_at, quantity_kg, grade, price_per_kg, total_amount, payment_due_at } = req.body;
-    const receipt_code = `RCP-${Date.now().toString(36).toUpperCase()}-${uuidv4().slice(0, 4).toUpperCase()}`;
-    const computed_total = total_amount ?? (price_per_kg && quantity_kg
-      ? (parseFloat(price_per_kg) * parseFloat(quantity_kg)).toFixed(2)
-      : null);
-
-    const receipt = await withTransaction(async (client) => {
-      // Lock the cycle so concurrent deliveries cannot both slip under the cap.
-      const { rows: [cyc] } = await client.query(
-        `SELECT cc.id, cc.crop, p.area_ha, fm.id AS farm_id, fm.farmer_id
-         FROM crop_cycles cc JOIN plots p ON p.id = cc.plot_id JOIN farms fm ON fm.id = p.farm_id
-         WHERE cc.id=$1 FOR UPDATE OF cc`, [crop_cycle_id]);
-      if (!cyc || cyc.farmer_id !== farmer_id) throw new HttpError(422, 'Cycle does not belong to this farmer');
-
-      const { rows: [{ prior }] } = await client.query(
-        'SELECT COALESCE(SUM(quantity_kg),0)::float AS prior FROM delivery_receipts WHERE crop_cycle_id=$1', [crop_cycle_id]);
-      const delivered_kg = Number(prior) + Number(quantity_kg);
-      const cap_kg = capKg(cyc.crop, cyc.area_ha);
-      const capacity_flag = cap_kg !== null && delivered_kg > cap_kg;
-      const capacity_detail = cap_kg === null ? null
-        : { delivered_kg, cap_kg, area_ha: Number(cyc.area_ha), crop: cyc.crop };
-
-      const { rows: [r] } = await client.query(
-        `INSERT INTO delivery_receipts
-           (lot_id, farmer_id, crop_cycle_id, org_id, delivered_at, quantity_kg, grade, price_per_kg, total_amount,
-            payment_due_at, receipt_code, capacity_flag, capacity_detail)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
-        [lot_id ?? null, farmer_id, crop_cycle_id, req.user.org_id, delivered_at, quantity_kg, grade, price_per_kg,
-         computed_total, payment_due_at, receipt_code, capacity_flag, capacity_detail && JSON.stringify(capacity_detail)]);
-
-      if (capacity_flag) {
-        await client.query(
-          `INSERT INTO spot_checks (org_id, farm_id, farmer_id, reason, status, passed, notes)
-           VALUES ($1,$2,$3,'capacity_exceeded','scheduled',false,$4)`,
-          [req.user.org_id, cyc.farm_id, farmer_id,
-           `Deliveries of ${delivered_kg} kg exceed the plausible ${cap_kg} kg for ${cyc.area_ha} ha of ${cyc.crop}. Verify the source before paying or packing.`]);
-      }
-      await appendEvent(client, { orgId: req.user.org_id, type: 'delivery.received', entity: 'delivery', entityId: r.id, actorId: req.user.id,
-        payload: { receipt_code, farmer_id, crop_cycle_id, lot_id: lot_id ?? null, quantity_kg: Number(quantity_kg), capacity_flag, capacity_detail },
-        deviceId: req.get('x-device-id'), capturedAt: req.body.captured_at });
-      return r;
-    });
+    const ctx = { orgId: req.user.org_id, userId: req.user.id, deviceId: req.get('x-device-id') };
+    const { row: receipt } = await withTransaction((client) => createReceipt(client, { ...req.body, id: undefined }, ctx));
     track(notifyDeliveryReceipt(receipt));
     res.status(201).json(receipt);
   }

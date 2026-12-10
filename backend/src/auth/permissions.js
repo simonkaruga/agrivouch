@@ -25,6 +25,11 @@ async function isPlatformOrg(orgId) {
   return rows[0]?.type === 'agrivouch';
 }
 
+/** Role check without the request plumbing (platform-only permissions are not covered). */
+export function hasPermission(role, permission) {
+  return (PERMISSIONS[permission] ?? []).includes(role) && !PLATFORM_ONLY.has(permission);
+}
+
 export function can(permission) {
   const roles = PERMISSIONS[permission];
   if (!roles) throw new Error(`Unknown permission: ${permission}`);
