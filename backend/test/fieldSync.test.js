@@ -131,3 +131,24 @@ test('each role syncs only the records it may write, and can load the field cach
   const buyer = await loginAs('buyer', A.orgId);
   assert.equal((await request().post('/api/farm-ops/sync').set({ Authorization: `Bearer ${buyer.token}` }).send(batch())).status, 403);
 });
+
+test('a spray whose compliance check fails is still created, and a replay runs the missing check', async () => {
+  const b = { applications: batch().applications };
+  const id = b.applications[0].id;
+  await pool.query(`CREATE OR REPLACE FUNCTION fail_check() RETURNS trigger AS $$
+    BEGIN IF NEW.application_id = '${id}' THEN RAISE EXCEPTION 'simulated outage'; END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+  await pool.query('CREATE TRIGGER fail_check BEFORE INSERT ON compliance_checks FOR EACH ROW EXECUTE FUNCTION fail_check()');
+  try {
+    const first = await request().post('/api/farm-ops/sync').set(h).send(b);
+    assert.equal(first.body.items[0].status, 'created', JSON.stringify(first.body.items));
+    assert.equal(first.body.items[0].compliance, null);
+  } finally {
+    await pool.query('DROP TRIGGER IF EXISTS fail_check ON compliance_checks');
+  }
+  const again = await request().post('/api/farm-ops/sync').set(h).send(b);
+  assert.equal(again.body.items[0].status, 'duplicate');
+  assert.ok(again.body.items[0].compliance?.verdict, 'replay ran the missing check');
+  const { rows } = await pool.query('SELECT count(*)::int n FROM compliance_checks WHERE application_id=$1', [id]);
+  assert.equal(rows[0].n, 1);
+  await settled();
+});

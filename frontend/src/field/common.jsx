@@ -6,9 +6,15 @@ import { compressPhoto } from './photo'
 import { useField } from './context'
 
 /** The offline cache of rules, products, cycles and lots (null while loading, {} if never synced). */
+const signedIn = () => { try { return JSON.parse(localStorage.getItem('user')) ?? {} } catch { return {} } }
+
+/** The offline rule cache, or {} (no cache) when it was downloaded for another organisation. */
 export function useCache() {
   const [cache, setCache] = useState(null)
-  useEffect(() => { outbox.getMeta('fieldCache').then((c) => setCache(c ?? {})) }, [])
+  const { user } = useField()
+  useEffect(() => {
+    outbox.getMeta('fieldCache').then((c) => setCache(c && (!c.owner || c.owner.org_id === user?.org_id) ? c : {}))
+  }, [user?.org_id])
   return cache
 }
 
@@ -102,7 +108,7 @@ export function Screen({ title, children }) {
 
 /** Queue a record; returns the outbox item. */
 export async function queue(kind, record, { photo = null, meta = {}, refresh } = {}) {
-  const item = await outbox.add(kind, record, photo, meta)
+  const item = await outbox.add(kind, record, photo, meta, signedIn())
   await refresh?.()
   return item
 }

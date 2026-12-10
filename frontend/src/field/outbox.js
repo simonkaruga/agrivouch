@@ -12,10 +12,12 @@ const db = () => (dbp ||= openDB(DB, 1, {
   },
 }))
 
-export async function add(kind, record, photoBlob = null, meta = {}) {
+// owner: the officer signed in when the record was saved. On a shared phone only that officer's
+// session sends it, so the server and the signed ledger name the right person.
+export async function add(kind, record, photoBlob = null, meta = {}, owner = {}) {
   const id = crypto.randomUUID()
   const item = {
-    id, kind, status: 'pending', error: null, created_at: new Date().toISOString(), photoBlob, meta,
+    id, kind, status: 'pending', user_id: owner.id ?? null, org_id: owner.org_id ?? null, error: null, created_at: new Date().toISOString(), photoBlob, meta,
     record: { ...record, id, captured_at: record.captured_at ?? new Date().toISOString() },
   }
   await (await db()).put('outbox', item)
@@ -23,7 +25,11 @@ export async function add(kind, record, photoBlob = null, meta = {}) {
 }
 export const get = async (id) => (await db()).get('outbox', id)
 export const all = async () => (await (await db()).getAll('outbox')).sort((a, b) => a.created_at.localeCompare(b.created_at))
-export const pending = async () => (await (await db()).getAllFromIndex('outbox', 'status', 'pending')).sort((a, b) => a.created_at.localeCompare(b.created_at))
+const byStatus = async (status) => (await (await db()).getAllFromIndex('outbox', 'status', status)).sort((a, b) => a.created_at.localeCompare(b.created_at))
+const mine = (userId) => (it) => userId === undefined || !it.user_id || it.user_id === userId
+/** Pending records; with a user id, only that officer's (records saved before owners were stored count as anyone's). */
+export const pending = async (userId) => (await byStatus('pending')).filter(mine(userId))
+export const rejected = async (userId) => (await byStatus('rejected')).filter(mine(userId))
 export async function mark(id, status, error = null, extra = {}) {
   const d = await db()
   const item = await d.get('outbox', id)

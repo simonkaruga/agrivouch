@@ -293,10 +293,18 @@ router.post('/sync',
           const { row, replay } = await run(kind, r, req);
           const item = { kind: key, id: row.id, status: replay ? 'duplicate' : 'created' };
           if (key === 'applications') {
-            // A replay returns the verdict already stored; re-checking would raise the same alerts twice.
-            row.compliance = replay
+            // A replay returns the verdict already stored (re-checking would raise the same alerts twice).
+            // The record is committed before the check runs: if the check fails, the record still counts as
+            // created with no verdict yet, and the next replay of it runs the missing check.
+            const stored = replay
               ? (await pool.query('SELECT * FROM compliance_checks WHERE application_id=$1', [row.id])).rows[0] ?? null
-              : await runComplianceCheck(row.id);
+              : null;
+            try {
+              row.compliance = stored ?? await runComplianceCheck(row.id);
+            } catch (e) {
+              req.log?.error?.(e);
+              row.compliance = null;
+            }
             item.compliance = row.compliance;
           }
           if (!replay) kind.after?.(row);

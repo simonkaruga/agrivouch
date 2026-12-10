@@ -2,7 +2,7 @@
 // callback URL, and a farmer only ever sees their own records, found by the phone that dialled.
 import { Router } from 'express';
 import express from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { timingSafeEqual } from 'node:crypto';
 import pool from '../../db/pool.js';
 import { appendEvent, withTransaction } from '../../ledger/ledger.js';
@@ -12,18 +12,27 @@ import { logMessage } from '../../channels/messages.js';
 import { evaluateForCycle } from '../m3_compliance/engine.js';
 import { farmDay } from '../../compliance/evaluateSpray.js';
 
-const router = Router();
-if (process.env.NODE_ENV !== 'test' || process.env.RATE_LIMIT_TEST === '1') {
-  router.use(rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false }));
-}
-router.use(express.urlencoded({ extended: false, limit: '8kb' }));
-
 const keyOk = (given) => {
   const want = process.env.USSD_CALLBACK_KEY;
   if (!want || typeof given !== 'string') return false;
   const a = Buffer.from(given); const b = Buffer.from(want);
   return a.length === b.length && timingSafeEqual(a, b);
 };
+
+// Every real call comes from Africa's Talking's few addresses, so an IP bucket would make all farmers
+// share one limit. Calls carrying the right key are limited per farmer phone; anything else per IP.
+export const ussdLimitKey = (req) => {
+  const phone = keyOk(req.query?.key) ? normalisePhone(req.body?.phoneNumber) : null;
+  return phone ? `phone:${phone}` : `ip:${ipKeyGenerator(req.ip ?? '')}`;
+};
+
+const router = Router();
+router.use(express.urlencoded({ extended: false, limit: '8kb' }));
+if (process.env.NODE_ENV !== 'test' || process.env.RATE_LIMIT_TEST === '1') {
+  // 30 hits a minute is several full sessions for one farmer; 120 a minute per IP for unverified callers.
+  router.use(rateLimit({ windowMs: 60_000, standardHeaders: 'draft-7', legacyHeaders: false, keyGenerator: ussdLimitKey,
+    limit: (req) => (ussdLimitKey(req).startsWith('phone:') ? 30 : 120) }));
+}
 
 const data = {
   sprays: async (f) => (await pool.query(

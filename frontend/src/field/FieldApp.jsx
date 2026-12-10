@@ -61,6 +61,8 @@ export function PinLogin({ t, onDone, onCancel }) {
   )
 }
 
+const KIND_LABEL = { applications: 'spray', scouting: 'scouting', harvests: 'harvest', deliveries: 'delivery', intakes: 'intake' }
+
 // [path, label key, icon, permission the API checks for that record (null: anyone signed in)]
 const TILES = [
   ['spray', 'spray', '🧪', 'farmops.write'], ['scouting', 'scouting', '🔍', 'farmops.write'], ['harvest', 'harvest', '🧺', 'farmops.write'],
@@ -68,7 +70,7 @@ const TILES = [
   ['register', 'register', '👩‍🌾', 'registry.write'], ['scan', 'scan', '📷', null],
 ]
 
-function Home({ t, role, pendingCount, lastSync, onSync, syncing }) {
+function Home({ t, role, pendingCount, othersCount, refused, onDismiss, lastSync, onSync, syncing }) {
   return (
     <>
       <div className="field-status">
@@ -77,6 +79,18 @@ function Home({ t, role, pendingCount, lastSync, onSync, syncing }) {
           <span data-testid="last-sync">{lastSync ? `${farmDateTime(lastSync.at)}${lastSync.ok ? '' : ` · ${t.syncFailed}`}` : t.never}</span></div>
       </div>
       <button className="field-btn field-btn-primary field-btn-wide" onClick={onSync} disabled={syncing}>{syncing ? t.syncing : `⟳ ${t.sync}`}</button>
+      {othersCount > 0 && <div className="field-note">{t.otherOfficers} <strong data-testid="others-count">{othersCount}</strong></div>}
+      {refused.length > 0 && (
+        <div className="field-error" role="alert">
+          <strong>{t.notAccepted}</strong>
+          <ul className="field-list">
+            {refused.map((it) => (
+              <li key={it.id}>{t[KIND_LABEL[it.kind]] ?? it.kind} · {farmDateTime(it.created_at)}: {it.error}{' '}
+                <button type="button" className="field-link" onClick={() => onDismiss(it.id)}>{t.dismiss}</button></li>
+            ))}
+          </ul>
+        </div>
+      )}
       <nav className="field-tiles">
         {TILES.filter(([, , , perm]) => !perm || hasPermission(role, perm)).map(([path, key, icon]) => (
           <Link key={path} to={`/field/${path}`} className="field-tile"><span aria-hidden="true">{icon}</span>{t[key]}</Link>
@@ -92,20 +106,28 @@ export default function FieldApp() {
   const t = strings(lang)
   const online = useOnline()
   const [pendingCount, setPendingCount] = useState(0)
+  const [othersCount, setOthersCount] = useState(0)
+  const [refused, setRefused] = useState([])
   const [lastSync, setLastSync] = useState(null)
   const [syncing, setSyncing] = useState(false)
   const [switching, setSwitching] = useState(false)
   useInstall()
 
   const refresh = useCallback(async () => {
-    setPendingCount((await outbox.pending()).length)
-    setLastSync(await outbox.getMeta('lastSync'))
-  }, [])
+    // Read everything first, then update together, so the screen never shows a half-refreshed state.
+    const id = user?.id
+    const [mine, everyone, refusedItems, last] = await Promise.all([outbox.pending(id), outbox.pending(), outbox.rejected(id), outbox.getMeta('lastSync')])
+    setPendingCount(mine.length)
+    setOthersCount(everyone.length - mine.length)
+    setRefused(refusedItems)
+    setLastSync(last)
+  }, [user?.id])
+  const onDismiss = async (itemId) => { await outbox.remove(itemId); refresh() }
   useEffect(() => { refresh() }, [refresh, user])
 
   const onSync = async () => {
     setSyncing(true)
-    try { await syncNow(api) } finally { setSyncing(false); refresh() }
+    try { await syncNow(api, user) } finally { setSyncing(false); refresh() }
   }
 
   if (!user || switching) {
@@ -135,7 +157,7 @@ export default function FieldApp() {
         </header>
         <main className="field-main">
           <Routes>
-            <Route index element={<Home t={t} role={user?.role} pendingCount={pendingCount} lastSync={lastSync} onSync={onSync} syncing={syncing} />} />
+            <Route index element={<Home t={t} role={user?.role} pendingCount={pendingCount} othersCount={othersCount} refused={refused} onDismiss={onDismiss} lastSync={lastSync} onSync={onSync} syncing={syncing} />} />
             <Route path="spray" element={<Spray />} />
             <Route path="scouting" element={<Scouting />} />
             <Route path="harvest" element={<Harvest />} />

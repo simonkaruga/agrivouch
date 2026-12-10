@@ -20,6 +20,7 @@ vi.mock('../api/client', () => {
 import api from '../api/client'
 import * as outbox from '../field/outbox'
 import { syncNow } from '../field/sync'
+import { queue } from '../field/common'
 import { STRINGS } from '../field/strings'
 import FieldApp from '../field/FieldApp'
 import { AuthProvider } from '../context/AuthContext'
@@ -161,3 +162,43 @@ describe('field app', () => {
     }
   })
 })
+
+describe('shared phone', () => {
+  const U1 = { id: 'u1', name: 'Jane Officer', role: 'field_officer', org_id: 'o1' }
+  const U2 = { id: 'u2', name: 'Peter Officer', role: 'field_officer', org_id: 'o1' }
+
+  it("sync sends only the signed-in officer's records; others wait for their owner", async () => {
+    localStorage.setItem('user', JSON.stringify(U1))
+    const a = await queue('scouting', { crop_cycle_id: 'c1', pest_name: 'Thrips', severity: 'low' })
+    localStorage.setItem('user', JSON.stringify(U2))
+    const b = await queue('scouting', { crop_cycle_id: 'c1', pest_name: 'Aphids', severity: 'low' })
+    expect(a.user_id).toBe('u1')
+    routes.post['/farm-ops/sync'] = (url, body) => ({ items: body.scouting.map((r) => ({ kind: 'scouting', id: r.id, status: 'created' })) })
+    await syncNow(api, U2)
+    const sent = api.post.mock.calls.find((c) => c[0] === '/farm-ops/sync')[1]
+    expect(sent.scouting.map((r) => r.id)).toEqual([b.id])
+    expect((await outbox.get(a.id)).status).toBe('pending')
+  })
+
+  it("a cached rule set from another organisation is never shown", async () => {
+    await outbox.setMeta('fieldCache', { generated_at: '2026-12-09T05:00:00Z', owner: { org_id: 'o2' }, packs: [], products: [], pcpb: [],
+      cycles: [{ id: 'cx', crop: 'avocado', destination: 'EU', farmer_id: 'fx', farmer_name: 'Other Org Farmer', plot_name: 'P' }], lots: [] })
+    login()
+    renderField('/field/spray')
+    expect(await screen.findByText(STRINGS.en.noCache)).toBeTruthy()
+    expect(screen.queryByText(/Other Org Farmer/)).toBeNull()
+  })
+
+  it('records the server refuses are listed on home and the sync is not ok', async () => {
+    login()
+    const a = await queue('deliveries', { farmer_id: 'f1', crop_cycle_id: 'c1', quantity_kg: 5 })
+    routes.post['/farm-ops/sync'] = () => ({ items: [{ kind: 'deliveries', id: a.id, status: 'rejected', error: 'Not allowed to record this' }] })
+    const r = await syncNow(api, U1)
+    expect(r.ok).toBe(false)
+    renderField()
+    expect(await screen.findByText(/Not allowed to record this/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: STRINGS.en.dismiss }))
+    await waitFor(async () => expect(await outbox.get(a.id)).toBeUndefined())
+  })
+})
+

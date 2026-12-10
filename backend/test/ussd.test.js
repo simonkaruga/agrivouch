@@ -108,3 +108,13 @@ test('phone in two orgs must choose org', async () => {
   const res = await dial('2*2');
   assert.match(res.text, /777/);
 });
+
+test('rate limit buckets are per farmer phone for verified calls, per IP otherwise', async () => {
+  const { ussdLimitKey } = await import('../src/modules/m18_portals/ussd.routes.js');
+  process.env.USSD_CALLBACK_KEY ||= 'test-ussd-key';
+  const key = process.env.USSD_CALLBACK_KEY;
+  const at = (phoneNumber, k = key) => ({ ip: '52.48.1.10', query: { key: k }, body: { phoneNumber } });
+  assert.notEqual(ussdLimitKey(at('+254711000001')), ussdLimitKey(at('+254722000002')), 'two farmers via the same AT address get separate buckets');
+  assert.equal(ussdLimitKey(at('0711 000 001')), ussdLimitKey(at('+254711000001')), 'same phone, any format, same bucket');
+  assert.equal(ussdLimitKey(at('+254711000001', 'wrong')), ussdLimitKey(at('+254722000002', 'wrong')), 'unverified calls share the IP bucket');
+});
