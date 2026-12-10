@@ -8,14 +8,16 @@ export function AuthProvider({ children }) {
     try { return JSON.parse(localStorage.getItem('user')) } catch { return null }
   })
 
-  const login = async (email, password) => {
-    const { data } = await api.post('/auth/login', { email, password })
+  const store = (data) => {
     localStorage.setItem('token', data.token)
     localStorage.setItem('refreshToken', data.refreshToken)
     localStorage.setItem('user', JSON.stringify(data.user))
     setUser(data.user)
     return data.user
   }
+  const login = async (email, password) => store((await api.post('/auth/login', { email, password })).data)
+  // Shared field phones: an officer signs in with phone + PIN, replacing whoever was signed in.
+  const pinLogin = async (phone, pin) => store((await api.post('/auth/pin-login', { phone, pin })).data)
 
   const logout = () => {
     const refreshToken = localStorage.getItem('refreshToken')
@@ -27,7 +29,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, login, logout }}>
+    <AuthContext.Provider value={{ user, login, pinLogin, logout }}>
       {children}
     </AuthContext.Provider>
   )

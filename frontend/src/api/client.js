@@ -27,7 +27,8 @@ function endSession() {
   localStorage.removeItem('token')
   localStorage.removeItem('refreshToken')
   localStorage.removeItem('user')
-  if (window.location.pathname !== '/login') window.location.href = '/login'
+  const home = window.location.pathname.startsWith('/field') ? '/field' : '/login'
+  if (window.location.pathname !== home) window.location.href = home
 }
 
 api.interceptors.response.use(

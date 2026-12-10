@@ -1,0 +1,10 @@
+**/node_modules
+**/.env
+**/*.log
+.git
+.superpowers
+.playwright-mcp
+backups
+backend/uploads
+backend/test
+frontend/dist

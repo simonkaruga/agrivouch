@@ -1,6 +1,7 @@
 import pool from '../../db/pool.js';
 import { appendEvent, withTransaction } from '../../ledger/ledger.js';
 import { evaluateSpray, farmDay } from '../../compliance/evaluateSpray.js';
+import { track, notifyFarmerAlerts } from '../../channels/notify.js';
 import { splitAi } from '../../compliance/normalise.js';
 
 const STATUS = { red: 'fail', amber: 'warn', green: 'pass' };
@@ -58,7 +59,8 @@ export async function runComplianceCheck(applicationId) {
   if (!app) return null;
 
   const v = await evaluateForCycle(app, { activeIngredient: app.active_ingredient ?? app.trade_name ?? '', appliedAt: app.applied_at });
-  return withTransaction(async (client) => {
+  const alertIds = [];
+  const result = await withTransaction(async (client) => {
     const { rows: [check] } = await client.query(
       `INSERT INTO compliance_checks (application_id, rule_pack_id, rule_pack_version, status, verdict, verified, violations, vouch_score)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -73,13 +75,16 @@ export async function runComplianceCheck(applicationId) {
         codes: v.reasons.map((r) => r.code), earliest_safe_harvest: v.earliestSafeHarvest } });
     if (v.verdict === 'red') {
       for (const r of v.reasons.filter((x) => ['critical', 'high'].includes(x.severity))) {
-        await client.query(
-          `INSERT INTO alerts (farmer_id, type, message_en, message_sw, channel) VALUES ($1,$2,$3,$4,$5)`,
+        const { rows: [al] } = await client.query(
+          `INSERT INTO alerts (farmer_id, type, message_en, message_sw, channel) VALUES ($1,$2,$3,$4,$5) RETURNING id`,
           [app.farmer_id, r.code === 'phi_violation' ? 'phi_violation' : r.code === 'banned' || r.code === 'country_suspension' ? 'banned_chemical' : 'general',
            r.message_en, r.message_sw, app.farmer_phone ? 'sms' : 'app']
         );
+        alertIds.push(al.id);
       }
     }
     return { ...check, earliest_safe_harvest: v.earliestSafeHarvest };
   });
+  track(notifyFarmerAlerts(alertIds));
+  return result;
 }

@@ -21,6 +21,7 @@ import VerdictCard from '../components/VerdictCard'
 import ReleasePanel from '../components/ReleasePanel'
 import FarmOps from '../pages/farms/FarmOps'
 import Compliance from '../pages/compliance/Compliance'
+import Farmers from '../pages/farmers/Farmers'
 import { AuthProvider } from '../context/AuthContext'
 
 const RED = {
@@ -129,5 +130,24 @@ describe('rule pack console', () => {
     expect(await screen.findByText(/Line 3/)).toBeTruthy()
     expect(screen.getByText(/mrl_mg_kg must be a number/)).toBeTruthy()
     expect(screen.getByText(/Line 5/)).toBeTruthy()
+  })
+})
+
+describe('farmer messages', () => {
+  it('messages tab lists SMS and USSD rows', async () => {
+    routes.get['/farmers/f1/messages'] = [
+      { id: 'm2', channel: 'ussd', direction: 'in', status: 'received', body: '1', template: 'Mavuno ya mwisho', created_at: '2026-12-10T08:05:00Z' },
+      { id: 'm1', channel: 'sms', direction: 'out', status: 'logged', body: 'Agrivouch: tumepokea kg 120 za French beans', created_at: '2026-12-10T08:00:00Z' },
+    ]
+    routes.get['/farmers/f1'] = { id: 'f1', name: 'John Kamau', phone: '+254711000001', language: 'sw', farms: [] }
+    routes.get['/farmers'] = [{ id: 'f1', name: 'John Kamau', phone: '+254711000001', language: 'sw', farm_count: 1, created_at: '2026-12-01T00:00:00Z' }]
+    render(<MemoryRouter><Farmers /></MemoryRouter>)
+    fireEvent.click(await screen.findByText('John Kamau'))
+    fireEvent.click(await screen.findByRole('tab', { name: /messages/i }))
+    expect(await screen.findByText(/tumepokea kg 120/)).toBeTruthy()
+    expect(screen.getByText('USSD')).toBeTruthy()
+    expect(screen.getByText('SMS')).toBeTruthy()
+    expect(screen.getByText('logged')).toBeTruthy()
+    expect(screen.getByText('received')).toBeTruthy()
   })
 })

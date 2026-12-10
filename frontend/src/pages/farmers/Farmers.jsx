@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import api from '../../api/client'
 import Modal from '../../components/Modal'
+import FarmerDetail from './FarmerDetail'
 
 export default function Farmers() {
   const [farmers, setFarmers] = useState([])
@@ -10,6 +11,7 @@ export default function Farmers() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [search, setSearch] = useState('')
+  const [open, setOpen] = useState(null)
 
   const load = () => api.get('/farmers').then(r => setFarmers(r.data)).finally(() => setLoading(false))
   useEffect(() => { load() }, [])
@@ -54,7 +56,7 @@ export default function Farmers() {
             </thead>
             <tbody>
               {filtered.map(f => (
-                <tr key={f.id}>
+                <tr key={f.id} onClick={() => setOpen(f)} style={{ cursor: 'pointer' }} title="Open farmer details and messages">
                   <td style={{ fontWeight: 600 }}>{f.name}</td>
                   <td>{f.phone || '—'}</td>
                   <td>{f.location_name || '—'}</td>
@@ -67,6 +69,8 @@ export default function Farmers() {
           </table>
         )}
       </div>
+
+      {open && <FarmerDetail farmerId={open.id} name={open.name} onClose={() => setOpen(null)} />}
 
       {showAdd && (
         <Modal title="Register Farmer" onClose={() => setShowAdd(false)}>

@@ -2,12 +2,14 @@ import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
 import { appendEvent, withTransaction } from '../../ledger/ledger.js';
-import { can } from '../../auth/permissions.js';
+import { can, canAny, hasPermission } from '../../auth/permissions.js';
 import { owns, requireOwned, HttpError } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
 import { auditLog } from '../../middleware/auditLog.js';
 import { runComplianceCheck } from '../m3_compliance/engine.js';
+import { createReceipt, createIntake } from '../m6_traceability/packhouseOps.js';
+import { track, notifyDeliveryReceipt } from '../../channels/notify.js';
 
 const router = Router();
 router.use(authenticate);
@@ -201,12 +203,51 @@ const SYNC_KINDS = {
     params: (r, uid) => [r.id, r.crop_cycle_id, uid, r.harvested_at, r.quantity_kg, r.grade, r.geo_lat, r.geo_lng, r.photo_url],
     payload: (r) => ({ crop_cycle_id: r.crop_cycle_id, harvested_at: r.harvested_at, quantity_kg: r.quantity_kg, grade: r.grade, photo_url: r.photo_url }),
   },
+  scouting: {
+    table: 'scouting_records', type: 'scouting.recorded', entity: 'scouting',
+    validate: (r) => {
+      if (!String(r.pest_name ?? '').trim()) throw new HttpError(400, 'pest_name is required');
+      if (!['low', 'medium', 'high'].includes(r.severity)) throw new HttpError(400, 'severity must be low, medium or high');
+      if (Number.isNaN(Date.parse(r.observed_at))) throw new HttpError(400, 'observed_at must be a date');
+    },
+    insert: `INSERT INTO scouting_records
+       (id, crop_cycle_id, recorded_by, pest_name, severity, notes, observed_at, geo_lat, geo_lng, photo_url)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (id) DO NOTHING RETURNING *`,
+    params: (r, uid) => [r.id, r.crop_cycle_id, uid, String(r.pest_name).trim(), r.severity, r.notes ?? null, r.observed_at, r.geo_lat ?? null, r.geo_lng ?? null, r.photo_url ?? null],
+    payload: (r) => ({ crop_cycle_id: r.crop_cycle_id, pest_name: r.pest_name, severity: r.severity, notes: r.notes ?? null, observed_at: r.observed_at, photo_url: r.photo_url ?? null }),
+  },
+};
+
+// Packhouse records from the field app reuse the same code as the office forms.
+const PACKHOUSE_KINDS = {
+  deliveries: {
+    table: 'delivery_receipts', perm: 'packhouse.write',
+    validate: (r) => {
+      if (!UUID_RE.test(String(r.farmer_id)) || !UUID_RE.test(String(r.crop_cycle_id))) throw new HttpError(400, 'farmer_id and crop_cycle_id are required');
+      if (Number.isNaN(Date.parse(r.delivered_at))) throw new HttpError(400, 'delivered_at must be a date');
+      if (!(Number(r.quantity_kg) > 0)) throw new HttpError(400, 'quantity_kg must be more than 0');
+    },
+    owned: (r) => [['farmer', r.farmer_id], ['cycle', r.crop_cycle_id], ...(r.lot_id ? [['lot', r.lot_id]] : [])],
+    create: createReceipt,
+    after: (row) => track(notifyDeliveryReceipt(row)),
+  },
+  intakes: {
+    table: 'packhouse_intake', perm: 'packhouse.write',
+    validate: (r) => {
+      if (!UUID_RE.test(String(r.lot_id))) throw new HttpError(400, 'lot_id is required');
+      if (!Number.isFinite(Number(r.gross_weight_kg))) throw new HttpError(400, 'gross_weight_kg must be a number');
+    },
+    owned: (r) => [['lot', r.lot_id]],
+    create: createIntake,
+  },
 };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function syncOne(kind, r, req) {
   if (!r || !UUID_RE.test(String(r.id))) throw new HttpError(400, 'Each record needs a valid id');
+  if (!hasPermission(req.user.role, 'farmops.write')) throw new HttpError(403, 'Not allowed to record this');
   if (!UUID_RE.test(String(r.crop_cycle_id))) throw new HttpError(400, 'Invalid crop_cycle_id');
+  kind.validate?.(r);
   return withTransaction(async (client) => {
     await requireOwned('cycle', r.crop_cycle_id, req.user.org_id, client);
     const { rows } = await client.query(kind.insert, kind.params(r, req.user.id));
@@ -223,21 +264,58 @@ async function syncOne(kind, r, req) {
   });
 }
 
+async function syncPackhouse(kind, r, req) {
+  if (!r || !UUID_RE.test(String(r.id))) throw new HttpError(400, 'Each record needs a valid id');
+  if (!hasPermission(req.user.role, kind.perm)) throw new HttpError(403, 'Not allowed to record this');
+  kind.validate(r);
+  return withTransaction(async (client) => {
+    for (const [entity, id] of kind.owned(r)) await requireOwned(entity, id, req.user.org_id, client);
+    const { row, created } = await kind.create(client, r, { orgId: req.user.org_id, userId: req.user.id, deviceId: req.get('x-device-id') });
+    if (created) return { row, replay: false };
+    const { rows: [existing] } = await client.query(`SELECT * FROM ${kind.table} WHERE id=$1 AND org_id=$2`, [r.id, req.user.org_id]);
+    if (!existing) throw new HttpError(409, 'Record id already in use');
+    return { row: existing, replay: true };
+  });
+}
+
+// Response: the stored rows per kind (as before) plus items[] with one status per record:
+// created | duplicate (already synced: nothing written) | rejected (with the reason).
 router.post('/sync',
-  can('farmops.write'),
+  canAny('farmops.write', 'packhouse.write'),
   async (req, res) => {
-    const results = { applications: [], harvests: [], errors: [] };
-    for (const [key, kind] of Object.entries(SYNC_KINDS)) {
+    const results = { applications: [], harvests: [], scouting: [], deliveries: [], intakes: [], errors: [], items: [] };
+    const all = [...Object.entries(SYNC_KINDS).map(([k, kind]) => [k, kind, syncOne]),
+      ...Object.entries(PACKHOUSE_KINDS).map(([k, kind]) => [k, kind, syncPackhouse])];
+    for (const [key, kind, run] of all) {
       const items = Array.isArray(req.body[key]) ? req.body[key] : [];
       for (const r of items) {
         try {
-          const { row } = await syncOne(kind, r, req);
-          if (key === 'applications') row.compliance = await runComplianceCheck(row.id);
+          const { row, replay } = await run(kind, r, req);
+          const item = { kind: key, id: row.id, status: replay ? 'duplicate' : 'created' };
+          if (key === 'applications') {
+            // A replay returns the verdict already stored (re-checking would raise the same alerts twice).
+            // The record is committed before the check runs: if the check fails, the record still counts as
+            // created with no verdict yet, and the next replay of it runs the missing check.
+            const stored = replay
+              ? (await pool.query('SELECT * FROM compliance_checks WHERE application_id=$1', [row.id])).rows[0] ?? null
+              : null;
+            try {
+              row.compliance = stored ?? await runComplianceCheck(row.id);
+            } catch (e) {
+              req.log?.error?.(e);
+              row.compliance = null;
+            }
+            item.compliance = row.compliance;
+          }
+          if (!replay) kind.after?.(row);
           results[key].push(row);
+          results.items.push(item);
         } catch (e) {
           const known = e.expose || (e.status && e.status < 500);
           if (!known) req.log?.error?.(e);
-          results.errors.push({ id: r?.id, error: known ? e.message : 'Could not sync record' });
+          const error = known ? e.message : 'Could not sync record';
+          results.errors.push({ id: r?.id, error });
+          results.items.push({ kind: key, id: r?.id ?? null, status: 'rejected', error });
         }
       }
     }
