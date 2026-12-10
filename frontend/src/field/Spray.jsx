@@ -6,7 +6,7 @@ import { normaliseCrop } from '@shared/compliance/normalise.js'
 import VerdictCard from '../components/VerdictCard'
 import * as outbox from './outbox'
 import { useField } from './context'
-import { useCache, Select, Input, PhotoInput, Screen, cycleOptions, nowLocal, toIso, queue } from './common'
+import { useCache, Select, Input, PhotoInput, Screen, cycleOptions, nowLocal, toIso, queue, SaveButton } from './common'
 import { currentPosition } from './geo'
 import { farmDateTime } from '../lib/date'
 
@@ -89,8 +89,8 @@ export default function Spray() {
       {saved && <div className="field-ok" role="status">{t.saved}</div>}
       {!verdict && <button className="field-btn field-btn-primary" type="button" onClick={check} disabled={!cycle || !product}>{t.check}</button>}
       {verdict && <VerdictCard verdict={verdict} />}
-      {verdict && verdict.verdict !== 'red' && <button className="field-btn field-btn-primary" type="button" onClick={save}>{t.save}</button>}
-      {verdict && verdict.verdict === 'red' && <button className="field-btn field-btn-danger" type="button" onClick={save}>{t.recordAnyway}</button>}
+      {verdict && verdict.verdict !== 'red' && <SaveButton onSave={save} label={t.save} busyLabel={t.saving} />}
+      {verdict && verdict.verdict === 'red' && <SaveButton onSave={save} label={t.recordAnyway} busyLabel={t.saving} className="field-btn field-btn-danger" />}
       <Recent t={t} key={saved ? 'after' : 'before'} />
     </Screen>
   )

@@ -169,4 +169,24 @@ describe('field workflows', () => {
     const [item] = await outbox.pending()
     expect(item.record).toMatchObject({ crop_cycle_id: 'cyc1', pest_name: 'Thrips', severity: 'high' })
   })
+
+  it('a second tap while waiting for GPS does not save twice', async () => {
+    let answer
+    Object.defineProperty(navigator, 'geolocation', { configurable: true,
+      value: { getCurrentPosition: (ok) => { answer = () => ok({ coords: { latitude: -0.5, longitude: 37.3, accuracy: 5 } }) } } })
+    try {
+      renderAt('/field/scouting')
+      await screen.findByLabelText(/Crop cycle/)
+      pick(/Crop cycle/, 'cyc1')
+      pick(/Pest or disease/, 'Thrips')
+      fireEvent.click(screen.getByRole('button', { name: /^High$/ }))
+      fireEvent.click(screen.getByRole('button', { name: /^Save$/ }))
+      const busy = await screen.findByRole('button', { name: /Saving/ })
+      expect(busy.disabled).toBe(true)
+      fireEvent.click(busy)
+      answer()
+      await screen.findByText(/Saved/)
+      expect(await outbox.pending()).toHaveLength(1)
+    } finally { delete navigator.geolocation }
+  })
 })

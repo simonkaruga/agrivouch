@@ -7,7 +7,7 @@ import { join } from 'node:path';
 process.env.LEDGER_SIGNING_KEY ||= 'test-ledger-key';
 process.env.UPLOAD_DIR = mkdtempSync(join(tmpdir(), 'agv-photos-'));
 const { resetTestDb, pool } = await import('./helpers/db.js');
-const { request } = await import('./helpers/app.js');
+const { request, loginAs } = await import('./helpers/app.js');
 const { seedOrg, seedRulePacks } = await import('../src/db/fixtures.js');
 const { settled } = await import('../src/channels/notify.js');
 
@@ -109,4 +109,25 @@ test('non-jpeg is 415', async () => {
   assert.equal(png.status, 415);
   const fake = await request().post('/api/photos').set(h).set('Content-Type', 'image/jpeg').send(Buffer.from('not a jpeg at all'));
   assert.equal(fake.status, 415);
+});
+
+test('each role syncs only the records it may write, and can load the field cache', async () => {
+  const pk = await loginAs('packhouse', A.orgId);
+  const fo = await loginAs('field_officer', A.orgId);
+  const b = batch();
+  const asPack = await request().post('/api/farm-ops/sync').set({ Authorization: `Bearer ${pk.token}` }).send(b);
+  assert.equal(asPack.status, 200, JSON.stringify(asPack.body));
+  const st = Object.fromEntries(asPack.body.items.map((i) => [i.kind, i.status]));
+  assert.equal(st.deliveries, 'created');
+  assert.equal(st.intakes, 'created');
+  assert.equal(st.applications, 'rejected');
+  assert.equal(st.scouting, 'rejected');
+  const asFo = await request().post('/api/farm-ops/sync').set({ Authorization: `Bearer ${fo.token}` }).send(batch());
+  const fst = Object.fromEntries(asFo.body.items.map((i) => [i.kind, i.status]));
+  assert.equal(fst.applications, 'created');
+  assert.equal(fst.deliveries, 'rejected');
+  const cache = await request().get('/api/compliance/field-cache').set({ Authorization: `Bearer ${pk.token}` });
+  assert.equal(cache.status, 200);
+  const buyer = await loginAs('buyer', A.orgId);
+  assert.equal((await request().post('/api/farm-ops/sync').set({ Authorization: `Bearer ${buyer.token}` }).send(batch())).status, 403);
 });

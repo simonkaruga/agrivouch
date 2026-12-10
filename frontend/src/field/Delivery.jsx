@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useField } from './context'
-import { useCache, Select, Input, Screen, cycleOptions, nowLocal, toIso, queue } from './common'
+import { useCache, Select, Input, Screen, cycleOptions, nowLocal, toIso, queue, SaveButton } from './common'
 
 export default function Delivery() {
   const { t, refresh } = useField()
@@ -30,7 +30,7 @@ export default function Delivery() {
       <Input label={t.when} type="datetime-local" value={form.delivered_at} onChange={set('delivered_at')} required />
       {msg?.error && <div className="field-error" role="alert">{msg.error}</div>}
       {msg?.ok && <div className="field-ok" role="status">{msg.ok}</div>}
-      <button className="field-btn field-btn-primary" type="button" onClick={save}>{t.save}</button>
+      <SaveButton onSave={save} label={t.save} busyLabel={t.saving} />
     </Screen>
   )
 }

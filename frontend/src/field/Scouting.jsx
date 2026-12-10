@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useField } from './context'
-import { useCache, Select, Input, PhotoInput, Screen, cycleOptions, nowLocal, toIso, queue } from './common'
+import { useCache, Select, Input, PhotoInput, Screen, cycleOptions, nowLocal, toIso, queue, SaveButton } from './common'
 import { currentPosition } from './geo'
 
 export default function Scouting() {
@@ -34,7 +34,7 @@ export default function Scouting() {
       <PhotoInput onChange={setPhoto} />
       {msg?.error && <div className="field-error" role="alert">{msg.error}</div>}
       {msg?.ok && <div className="field-ok" role="status">{msg.ok}</div>}
-      <button className="field-btn field-btn-primary" type="button" onClick={save}>{t.save}</button>
+      <SaveButton onSave={save} label={t.save} busyLabel={t.saving} />
     </Screen>
   )
 }

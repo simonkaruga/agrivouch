@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
-import { can } from '../../auth/permissions.js';
+import { can, canAny } from '../../auth/permissions.js';
 import { owns } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
@@ -41,7 +41,7 @@ router.get('/rule-packs/active', async (req, res) => {
 });
 
 // GET /api/compliance/field-cache — everything the field app needs to run the guardrail offline.
-router.get('/field-cache', can('farmops.write'), async (req, res) => {
+router.get('/field-cache', canAny('farmops.write', 'packhouse.write'), async (req, res) => {
   const day = farmDay(new Date());
   const [packs, pcpb, products, cycles, lots] = await Promise.all([
     pool.query(

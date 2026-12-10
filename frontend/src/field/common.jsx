@@ -76,6 +76,17 @@ export function PhotoInput({ onChange }) {
   )
 }
 
+/** A save button that locks while its async handler runs (GPS can take seconds), so a second tap cannot queue a duplicate. */
+export function SaveButton({ onSave, label, busyLabel, className = 'field-btn field-btn-primary', disabled }) {
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    if (busy) return
+    setBusy(true)
+    try { await onSave() } finally { setBusy(false) }
+  }
+  return <button className={className} type="button" onClick={run} disabled={busy || disabled}>{busy ? busyLabel : label}</button>
+}
+
 export function Screen({ title, children }) {
   const { t } = useField()
   return (

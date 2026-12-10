@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useField } from './context'
-import { useCache, Select, Input, Screen, nowLocal, toIso, queue } from './common'
+import { useCache, Select, Input, Screen, nowLocal, toIso, queue, SaveButton } from './common'
 
 export default function Intake() {
   const { t, refresh } = useField()
@@ -29,7 +29,7 @@ export default function Intake() {
       <Input label={t.when} type="datetime-local" value={form.received_at} onChange={set('received_at')} required />
       {msg?.error && <div className="field-error" role="alert">{msg.error}</div>}
       {msg?.ok && <div className="field-ok" role="status">{msg.ok}</div>}
-      <button className="field-btn field-btn-primary" type="button" onClick={save}>{t.save}</button>
+      <SaveButton onSave={save} label={t.save} busyLabel={t.saving} />
     </Screen>
   )
 }

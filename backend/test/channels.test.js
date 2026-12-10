@@ -1,15 +1,18 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 process.env.LEDGER_SIGNING_KEY ||= 'test-ledger-key';
+process.env.LEDGER_SIGNING_KEY ||= 'test-ledger-key';
 const { resetTestDb, pool } = await import('./helpers/db.js');
+const { request } = await import('./helpers/app.js');
 const { seedOrg } = await import('../src/db/fixtures.js');
 const { normalisePhone } = await import('../src/channels/phone.js');
 const { sendSms } = await import('../src/channels/sms.js');
 
-let A;
+let A, B;
 before(async () => {
   await resetTestDb();
   A = await seedOrg(pool, { name: 'CH A', adminEmail: 'cha@test.local', password: 'Password1!' });
+  B = await seedOrg(pool, { name: 'CH B', adminEmail: 'chb@test.local', password: 'Password1!' });
 });
 after(() => pool.end());
 
@@ -83,4 +86,16 @@ test('network error marks failed instead of throwing', async () => {
   const row = await sendSms(msg(), { db: pool, fetch: f, env: { SMS_MODE: 'live', AT_USERNAME: 'u', AT_API_KEY: 'k' } });
   assert.equal(row.status, 'failed');
   assert.match(row.error, /ECONNRESET/);
+});
+
+test('farmer messages list is org-scoped', async () => {
+  await pool.query(`INSERT INTO messages (org_id, farmer_id, channel, direction, from_addr, body, status, created_at)
+    VALUES ($1,$2,'ussd','in','+254711000001','1','received', NOW() + interval '1 minute')`, [A.orgId, A.ids.farmer]);
+  const res = await request().get(`/api/farmers/${A.ids.farmer}/messages`).set({ Authorization: `Bearer ${A.adminToken}` });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.ok(res.body.length >= 2);
+  assert.ok(res.body.every((m) => m.org_id === A.orgId && m.farmer_id === A.ids.farmer));
+  assert.equal(res.body[0].channel, 'ussd', 'newest first');
+  const cross = await request().get(`/api/farmers/${A.ids.farmer}/messages`).set({ Authorization: `Bearer ${B.adminToken}` });
+  assert.equal(cross.status, 404);
 });

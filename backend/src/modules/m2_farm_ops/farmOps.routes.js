@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { body } from 'express-validator';
 import pool from '../../db/pool.js';
 import { appendEvent, withTransaction } from '../../ledger/ledger.js';
-import { can, hasPermission } from '../../auth/permissions.js';
+import { can, canAny, hasPermission } from '../../auth/permissions.js';
 import { owns, requireOwned, HttpError } from '../../lib/tenancy.js';
 import { authenticate, authorize } from '../../middleware/auth.js';
 import { validate } from '../../middleware/validate.js';
@@ -245,6 +245,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 async function syncOne(kind, r, req) {
   if (!r || !UUID_RE.test(String(r.id))) throw new HttpError(400, 'Each record needs a valid id');
+  if (!hasPermission(req.user.role, 'farmops.write')) throw new HttpError(403, 'Not allowed to record this');
   if (!UUID_RE.test(String(r.crop_cycle_id))) throw new HttpError(400, 'Invalid crop_cycle_id');
   kind.validate?.(r);
   return withTransaction(async (client) => {
@@ -280,7 +281,7 @@ async function syncPackhouse(kind, r, req) {
 // Response: the stored rows per kind (as before) plus items[] with one status per record:
 // created | duplicate (already synced: nothing written) | rejected (with the reason).
 router.post('/sync',
-  can('farmops.write'),
+  canAny('farmops.write', 'packhouse.write'),
   async (req, res) => {
     const results = { applications: [], harvests: [], scouting: [], deliveries: [], intakes: [], errors: [], items: [] };
     const all = [...Object.entries(SYNC_KINDS).map(([k, kind]) => [k, kind, syncOne]),

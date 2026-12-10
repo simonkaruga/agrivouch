@@ -33,6 +33,17 @@ router.get('/', async (req, res) => {
   res.json(rows.map(r => present(r)));
 });
 
+// GET /api/farmers/:id/messages — SMS, USSD and WhatsApp history, newest first
+router.get('/:id/messages', owns('farmer', 'id'), async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT id, org_id, farmer_id, channel, direction, to_addr, from_addr, body, template, status, error, entity, created_at
+       FROM messages WHERE farmer_id=$1 AND org_id=$2
+      ORDER BY created_at DESC LIMIT 200`,
+    [req.params.id, req.user.org_id]
+  );
+  res.json(rows);
+});
+
 // GET /api/farmers/:id
 router.get('/:id', owns('farmer', 'id'), async (req, res) => {
   const { rows } = await pool.query(

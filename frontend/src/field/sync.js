@@ -36,11 +36,16 @@ export async function syncNow(api) {
       for (const it of items) await outbox.mark(it.id, 'pending', message(e))
     }
   }
+  // Keep the cached rules if the refresh fails, but say so: old rules on the phone must not look fresh.
+  let cacheError = null
   try {
     const { data } = await api.get('/compliance/field-cache')
     await outbox.setMeta('fieldCache', data)
-  } catch { /* offline: keep the cached copy */ }
-  const result = { at: new Date().toISOString(), ok, sent, failed }
+  } catch (e) {
+    ok = false
+    cacheError = message(e)
+  }
+  const result = { at: new Date().toISOString(), ok, sent, failed, cacheError }
   await outbox.setMeta('lastSync', result)
   return result
 }

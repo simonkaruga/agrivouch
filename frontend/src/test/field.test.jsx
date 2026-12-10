@@ -54,6 +54,14 @@ describe('field outbox', () => {
     expect(pending[0].record.pest_name).toBe('Thrips')
   })
 
+  it('a failed rule refresh is reported, and the old rules are kept', async () => {
+    await outbox.setMeta('fieldCache', { generated_at: '2026-12-01T00:00:00Z' })
+    routes.get['/compliance/field-cache'] = Object.assign(new Error('Request failed with status code 404'), { response: { data: { error: 'Route not found' } } })
+    const r = await syncNow(api)
+    expect(r).toMatchObject({ ok: false, cacheError: 'Route not found' })
+    expect((await outbox.getMeta('fieldCache')).generated_at).toBe('2026-12-01T00:00:00Z')
+  })
+
   it('syncNow sends pending records once and marks them', async () => {
     const a = await outbox.add('scouting', { crop_cycle_id: 'c1', pest_name: 'Thrips', severity: 'low' })
     const b = await outbox.add('applications', { crop_cycle_id: 'c1', input_id: 'p1', applied_at: '2026-12-10T07:00:00Z' })
@@ -111,7 +119,21 @@ describe('field app', () => {
     expect(await screen.findByText(/Jane Officer/)).toBeTruthy()
     expect(await screen.findByTestId('pending-count')).toHaveProperty('textContent', '1')
     expect(screen.getByTestId('last-sync').textContent).toMatch(/2026-12-10|09:00|06:00/)
-    for (const label of ['Spray', 'Scouting', 'Harvest', 'Delivery']) expect(screen.getByRole('link', { name: new RegExp(label) })).toBeTruthy()
+    for (const label of ['Spray', 'Scouting', 'Harvest']) expect(screen.getByRole('link', { name: new RegExp(label) })).toBeTruthy()
+  })
+
+  it('only shows tiles the signed-in role may record', async () => {
+    login()
+    renderField()
+    expect(await screen.findByRole('link', { name: /Spray/ })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Delivery/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /Intake/ })).toBeNull()
+    cleanup()
+    localStorage.setItem('user', JSON.stringify({ id: 'u3', name: 'Pat Packhouse', role: 'packhouse', org_id: 'o1' }))
+    renderField()
+    expect(await screen.findByRole('link', { name: /Delivery/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Intake/ })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /Spray/ })).toBeNull()
   })
 
   it('switch officer uses pin login and swaps the token', async () => {

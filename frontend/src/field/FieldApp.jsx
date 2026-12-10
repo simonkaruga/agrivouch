@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Routes, Route, Link } from 'react-router-dom'
 import api from '../api/client'
 import { useAuth } from '../context/AuthContext'
+import { hasPermission } from '@shared/auth/permissions.js'
 import { useLang } from '../lib/lang'
 import { farmDateTime } from '../lib/date'
 import { strings } from './strings'
@@ -60,12 +61,14 @@ export function PinLogin({ t, onDone, onCancel }) {
   )
 }
 
+// [path, label key, icon, permission the API checks for that record (null: anyone signed in)]
 const TILES = [
-  ['spray', 'spray', '🧪'], ['scouting', 'scouting', '🔍'], ['harvest', 'harvest', '🧺'], ['delivery', 'delivery', '🚚'],
-  ['intake', 'intake', '📦'], ['register', 'register', '👩‍🌾'], ['scan', 'scan', '📷'],
+  ['spray', 'spray', '🧪', 'farmops.write'], ['scouting', 'scouting', '🔍', 'farmops.write'], ['harvest', 'harvest', '🧺', 'farmops.write'],
+  ['delivery', 'delivery', '🚚', 'packhouse.write'], ['intake', 'intake', '📦', 'packhouse.write'],
+  ['register', 'register', '👩‍🌾', 'registry.write'], ['scan', 'scan', '📷', null],
 ]
 
-function Home({ t, pendingCount, lastSync, onSync, syncing }) {
+function Home({ t, role, pendingCount, lastSync, onSync, syncing }) {
   return (
     <>
       <div className="field-status">
@@ -75,7 +78,7 @@ function Home({ t, pendingCount, lastSync, onSync, syncing }) {
       </div>
       <button className="field-btn field-btn-primary field-btn-wide" onClick={onSync} disabled={syncing}>{syncing ? t.syncing : `⟳ ${t.sync}`}</button>
       <nav className="field-tiles">
-        {TILES.map(([path, key, icon]) => (
+        {TILES.filter(([, , , perm]) => !perm || hasPermission(role, perm)).map(([path, key, icon]) => (
           <Link key={path} to={`/field/${path}`} className="field-tile"><span aria-hidden="true">{icon}</span>{t[key]}</Link>
         ))}
       </nav>
@@ -132,7 +135,7 @@ export default function FieldApp() {
         </header>
         <main className="field-main">
           <Routes>
-            <Route index element={<Home t={t} pendingCount={pendingCount} lastSync={lastSync} onSync={onSync} syncing={syncing} />} />
+            <Route index element={<Home t={t} role={user?.role} pendingCount={pendingCount} lastSync={lastSync} onSync={onSync} syncing={syncing} />} />
             <Route path="spray" element={<Spray />} />
             <Route path="scouting" element={<Scouting />} />
             <Route path="harvest" element={<Harvest />} />
