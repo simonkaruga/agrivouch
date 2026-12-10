@@ -1,9 +1,12 @@
+# Build context is the repository root (see docker-compose.yml) so shared/ is available.
 FROM node:20-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-COPY package.json package-lock.json ./
+COPY backend/package.json backend/package-lock.json ./
 RUN npm ci --omit=dev
-COPY src ./src
+COPY backend/src ./src
+# backend/src/compliance re-exports ../../../shared, which resolves to /shared from /app/src/compliance
+COPY shared /shared
 RUN mkdir -p uploads && chown -R node:node /app
 USER node
 EXPOSE 4000
