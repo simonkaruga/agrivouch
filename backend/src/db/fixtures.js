@@ -231,6 +231,7 @@ export async function seedOrg(client, { name, adminEmail, password, type = 'expo
   ids.coldChain = await q(`INSERT INTO cold_chain_readings (shipment_id, sensor_id, temp_c) VALUES ($1,'S1',4) RETURNING id`, [ids.shipment]);
   ids.contract = await q(`INSERT INTO contracts (org_id, buyer_name, crop, price_per_kg) VALUES ($1,'Fixture Buyer','french_beans',1.2) RETURNING id`, [orgId]);
   ids.payment = await q(`INSERT INTO payments (org_id, farmer_id, delivery_id, amount, method) VALUES ($1,$2,$3,1000,'mpesa') RETURNING id`, [orgId, ids.farmer, ids.receipt]);
+  await q(`INSERT INTO messages (org_id, farmer_id, channel, direction, to_addr, body, status) VALUES ($1,$2,'sms','out','+254700000001','Fixture message','logged') RETURNING id`, [orgId, ids.farmer]);
   ids.financePackage = await q(`INSERT INTO finance_packages (org_id, farmer_id, consent_id, package_type) VALUES ($1,$2,$3,'credit_score') RETURNING id`, [orgId, ids.farmer, ids.consent]);
   ids.snapshot = await q(`INSERT INTO analytics_snapshots (org_id, snapshot_type, period_start, period_end, data) VALUES ($1,'weekly','2026-12-01','2026-12-07','{}') RETURNING id`, [orgId]);
   ids.spotCheck = await q(`INSERT INTO spot_checks (org_id, farm_id, farmer_id, checked_by) VALUES ($1,$2,$3,$4) RETURNING id`, [orgId, ids.farm, ids.farmer, adminId]);
