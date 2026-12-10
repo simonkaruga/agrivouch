@@ -29,6 +29,7 @@ import Agrovet from './pages/agrovet/Agrovet'
 import Production from './pages/production/Production'
 import OpenAPI from './pages/open_api/OpenAPI'
 import Passport from './pages/public/Passport'
+import FieldApp from './field/FieldApp'
 
 function Layout() {
   const { user } = useAuth()
@@ -56,6 +57,8 @@ export default function App() {
         <Routes>
           {/* Public lot passport: open to everyone, logged in or not */}
           <Route path="/v/:code" element={<Passport />} />
+          {/* Field app for shared phones: its own sign-in and layout, works offline */}
+          <Route path="/field/*" element={<FieldApp />} />
           <Route element={<PublicRoute />}>
             <Route path="/login" element={<Login />} />
           </Route>

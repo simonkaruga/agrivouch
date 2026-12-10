@@ -11,3 +11,7 @@ export const farmDayShift = (d = new Date(), { years = 0, monthStart = false } =
   const dd = monthStart ? '01' : (m === '02' && day === '29' && !leap ? '28' : day)
   return `${year}-${m}-${dd}`
 }
+
+const timeFmt = new Intl.DateTimeFormat('en-GB', { timeZone: FARM_TZ, hour: '2-digit', minute: '2-digit', hour12: false })
+/** 'YYYY-MM-DD HH:MM' in Kenyan time, the same on every phone whatever its locale. */
+export const farmDateTime = (d) => `${farmDay(new Date(d))} ${timeFmt.format(new Date(d))}`
