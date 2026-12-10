@@ -8,6 +8,7 @@ import { errorHandler } from './middleware/errorHandler.js';
 
 import authRoutes from './modules/m1_identity/auth.routes.js';
 import passportRoutes from './modules/m18_portals/passport.routes.js';
+import ussdRoutes from './modules/m18_portals/ussd.routes.js';
 import farmerRoutes from './modules/m1_identity/farmers.routes.js';
 import farmRoutes from './modules/m1_identity/farms.routes.js';
 import farmOpsRoutes from './modules/m2_farm_ops/farmOps.routes.js';
@@ -67,6 +68,7 @@ export function createApp() {
 
   // Routes
   app.use('/api/public', passportRoutes); // no authentication: public lot passports
+  app.use('/api/channels/ussd', ussdRoutes); // no authentication: verified by callback key
   app.use('/api/auth', authRoutes);
   app.use('/api/farmers', farmerRoutes);
   app.use('/api/farms', farmRoutes);
