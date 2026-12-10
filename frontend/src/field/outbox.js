@@ -12,10 +12,10 @@ const db = () => (dbp ||= openDB(DB, 1, {
   },
 }))
 
-export async function add(kind, record, photoBlob = null) {
+export async function add(kind, record, photoBlob = null, meta = {}) {
   const id = crypto.randomUUID()
   const item = {
-    id, kind, status: 'pending', error: null, created_at: new Date().toISOString(), photoBlob,
+    id, kind, status: 'pending', error: null, created_at: new Date().toISOString(), photoBlob, meta,
     record: { ...record, id, captured_at: record.captured_at ?? new Date().toISOString() },
   }
   await (await db()).put('outbox', item)

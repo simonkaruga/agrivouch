@@ -25,6 +25,8 @@ test("field cache returns active packs, pcpb, products and only this org's cycle
   const ids = res.body.cycles.map((c) => c.id);
   assert.ok(ids.includes(A.ids.cycle));
   assert.ok(!ids.includes(B.ids.cycle));
+  assert.ok(res.body.lots.some((l) => l.id === A.ids.lot && l.lot_code));
+  assert.ok(!res.body.lots.some((l) => l.id === B.ids.lot));
   const c = res.body.cycles.find((x) => x.id === A.ids.cycle);
   for (const k of ['farmer_name', 'farmer_id', 'plot_name', 'crop', 'destination', 'destination_country', 'expected_harvest_at']) assert.ok(k in c, k);
 });

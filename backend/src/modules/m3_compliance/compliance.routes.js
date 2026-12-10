@@ -43,7 +43,7 @@ router.get('/rule-packs/active', async (req, res) => {
 // GET /api/compliance/field-cache — everything the field app needs to run the guardrail offline.
 router.get('/field-cache', can('farmops.write'), async (req, res) => {
   const day = farmDay(new Date());
-  const [packs, pcpb, products, cycles] = await Promise.all([
+  const [packs, pcpb, products, cycles, lots] = await Promise.all([
     pool.query(
       `SELECT DISTINCT ON (crop, destination) id, crop, destination, version, effective_from, verification_status, rules
        FROM rule_packs WHERE effective_from <= $1::date AND (effective_to IS NULL OR effective_to >= $1::date)
@@ -55,8 +55,12 @@ router.get('/field-cache', can('farmops.write'), async (req, res) => {
          p.id AS plot_id, p.name AS plot_name, fm.id AS farm_id, fm.name AS farm_name, f.id AS farmer_id, f.name AS farmer_name
        FROM crop_cycles cc JOIN plots p ON p.id = cc.plot_id JOIN farms fm ON fm.id = p.farm_id JOIN farmers f ON f.id = fm.farmer_id
        WHERE fm.org_id = $1 ORDER BY cc.created_at DESC`, [req.user.org_id]),
+    pool.query(
+      `SELECT id, lot_code, passport_code, crop, destination, status, created_at FROM lots
+       WHERE org_id = $1 AND status NOT IN ('delivered','rejected') ORDER BY created_at DESC LIMIT 500`, [req.user.org_id]),
   ]);
-  res.json({ generated_at: new Date().toISOString(), day, packs: packs.rows, pcpb: pcpb.rows, products: products.rows, cycles: cycles.rows });
+  res.json({ generated_at: new Date().toISOString(), day, packs: packs.rows, pcpb: pcpb.rows, products: products.rows,
+    cycles: cycles.rows, lots: lots.rows });
 });
 
 // POST /api/compliance/guardrail — check a spray BEFORE it happens. Records nothing but a ledger event.
